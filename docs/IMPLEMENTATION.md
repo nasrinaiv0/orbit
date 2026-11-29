@@ -1,0 +1,6 @@
+# Draft import status
+Baseline: uploaded orbit-launcher.zip (18 entries). Repository main had only README.md. This branch contains shared core modules and regression tests, not the full UI. A locally improved bundle named orbit-improved.zip is provided separately in the originating ChatGPT conversation (SHA256 42a5240a181377865c0cf86ec2bd11a1d4dd54f81824dba4e30f5029a2ce6eb3). Import its contents into this branch, replacing the partial files, before requesting review.
+
+Local full bundle: 10 Node tests passed; static build passed; no runtime npm dependencies. Chromium navigation was blocked by sandbox policy, so no visual or interactive acceptance. No native compilation, Vercel deployment or independent Claude review. Do not merge until the full source import, exact-head CI, browser acceptance and independent review are complete.
+
+Review priorities: shared URL policy, frame sandbox, state schema, viewport geometry, keyboard/focus and reduced motion, compact layouts and animation performance. Android overlays need native consent and policy review; iOS does not support arbitrary third-party apps in floating Orbit windows. Preserve original UI, optimize frontend, and do not claim simulated browser permissions are OS permissions.
