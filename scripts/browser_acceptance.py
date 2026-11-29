@@ -27,6 +27,8 @@ with server() as url, sync_playwright() as playwright:
             expect(page.locator('#workspaceTabs .ws-pill')).to_have_count(3, timeout=15000)
             expect(page.locator('.floating-window:not(.minimized)')).to_have_count(2)
             assert not errors, errors
+            expect(page.locator('#nativeQuickAppsBtn')).to_be_hidden()
+            expect(page.locator('#nativeSideAppsBtn')).to_be_hidden()
             page.screenshot(path=str(ARTIFACTS / f'{label}-workspace.png'), animations='disabled')
             page.locator('#openSearchBtn').click()
             expect(page.locator('#searchInput')).to_be_visible()

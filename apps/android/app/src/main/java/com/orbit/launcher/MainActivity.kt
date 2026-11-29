@@ -1,12 +1,10 @@
 package com.orbit.launcher
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -23,7 +21,7 @@ class MainActivity : Activity() {
     private lateinit var workspace: WebView
     private val origin = "https://appassets.androidplatform.net"
     private val entry = "$origin/assets/apps/web/index.html"
-    private var picker: AlertDialog? = null
+    private val catalog by lazy { InstalledAppCatalog(this) }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         workspace = WebView(this).apply { setBackgroundColor(Color.rgb(16,19,27)) }
@@ -74,17 +72,6 @@ class MainActivity : Activity() {
         try { startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: Exception) { Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show() }
     }
-    private fun pickInstalledApps() {
-        if (picker?.isShowing == true || isFinishing) return
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val apps = packageManager.queryIntentActivities(intent, 0).filter { it.activityInfo.packageName != packageName && it.activityInfo.exported }.sortedBy { it.loadLabel(packageManager).toString().lowercase() }
-        val labels = apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()
-        picker = AlertDialog.Builder(this).setTitle("Installed apps").setItems(labels) { _, index ->
-            val app = apps[index].activityInfo
-            try { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(app.packageName, app.name)) }
-            catch (_: Exception) { Toast.makeText(this, "App no longer available", Toast.LENGTH_SHORT).show() }
-        }.setNegativeButton("Cancel", null).show()
-    }
-    override fun onDestroy() { picker?.dismiss(); workspace.stopLoading(); workspace.destroy(); super.onDestroy() }
+    private fun pickInstalledApps() { catalog.show() }
+    override fun onDestroy() { catalog.close(); workspace.stopLoading(); workspace.destroy(); super.onDestroy() }
 }

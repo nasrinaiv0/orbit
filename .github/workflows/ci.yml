@@ -71,7 +71,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: python scripts/package_native.py
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+        with:
+          packages: platform-tools platforms;android-36 build-tools;35.0.0
       - run: gradle -p apps/android :app:assembleDebug :app:lintDebug --no-daemon
       - name: Enable KVM for emulator
         run: |

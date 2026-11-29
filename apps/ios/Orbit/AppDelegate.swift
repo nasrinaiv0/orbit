@@ -33,6 +33,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     private let entry = URL(string: "orbit-local://localhost/apps/web/index.html")!
     private var workspace: WKWebView!
     private let assets = WorkspaceAssets()
+    private lazy var appLinks = InstalledAppLinks(host: self)
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 16/255, green: 19/255, blue: 27/255, alpha: 1)
@@ -59,8 +60,12 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "orbitNative", message.frameInfo.isMainFrame, message.frameInfo.request.url == entry, workspace.url == entry,
               let raw = message.body as? String, raw.utf8.count <= 8192, let data = raw.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], object["action"] as? String == "open", let value = object["url"] as? String else { return }
-        openExternal(value)
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        switch object["action"] as? String {
+        case "open": if let value = object["url"] as? String { openExternal(value) }
+        case "pickInstalledApps": appLinks.show()
+        default: break
+        }
     }
     private func openExternal(_ raw: String) {
         guard !raw.isEmpty, raw.utf8.count <= 4096, !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0 == "\\" }),

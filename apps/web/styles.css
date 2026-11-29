@@ -1950,3 +1950,9 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }
+/* The native entry point remains visible without horizontal toolbar scrolling. */
+#nativeQuickAppsBtn { flex-shrink:0; min-width:40px; min-height:40px; }
+@media (max-width: 640px) {
+  .dock-shell[data-position="bottom"] .dock-bar { max-width:calc(100vw - 24px); justify-content:flex-start; box-sizing:border-box; }
+  .dock-shell[data-position="bottom"] .dock-item { flex-shrink:0; }
+}

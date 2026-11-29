@@ -1,5 +1,14 @@
 import XCTest
 final class WorkspaceTests: XCTestCase {
+    func testNativeAppLinksMenu() {
+        let app = XCUIApplication(); app.launch()
+        let links = app.webViews.buttons["App links"]
+        XCTAssertTrue(links.waitForExistence(timeout: 30))
+        links.tap()
+        XCTAssertTrue(app.alerts["App links"].waitForExistence(timeout: 10))
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); screenshot.name = "Orbit native app links"; screenshot.lifetime = .keepAlways; add(screenshot)
+        app.alerts.buttons["Done"].tap()
+    }
     func testBundledWorkspaceLoads() {
         let app = XCUIApplication(); app.launch()
         XCTAssertTrue(app.webViews.buttons["Universal Search"].waitForExistence(timeout: 30))
