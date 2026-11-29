@@ -1,4 +1,4 @@
-name: Orbit core CI
+name: Orbit CI
 on: [pull_request, push]
 permissions:
   contents: read
@@ -10,4 +10,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci --ignore-scripts
       - run: npm test
+      - run: npm run build

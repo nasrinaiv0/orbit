@@ -1,0 +1,19 @@
+<!-- Required permissions & service registration for Orbit Floating Right-Side App Launcher -->
+<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+<!-- Required on Android 11+ to list all real installed launchable apps -->
+<queries>
+    <intent>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+</queries>
+
+<application>
+    <service
+        android:name="com.orbit.launcher.overlay.FloatingEdgeOverlayService"
+        android:exported="false"
+        android:foregroundServiceType="specialUse" />
+</application>

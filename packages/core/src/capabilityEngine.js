@@ -15,7 +15,7 @@ export function sanitizeAndInspectTarget(rawUrl, type='web', platform='web') {
     return {valid:true,url:target,mode:platform==='web'?'external-fallback':'native-deeplink',badge:'Deep Link',reason:'Opens using an OS handler if available.'};
   }
   let parsed;
-  try { parsed=new URL(scheme?target:'https://'+target); } catch { return invalid('Invalid URL format.'); }
+  try { parsed=new URL(scheme?target:`https://${target}`); } catch { return invalid('Invalid URL format.'); }
   if (!ALLOWED_PROTOCOLS.includes(parsed.protocol) || parsed.username || parsed.password) return invalid('Only credential-free HTTP(S) URLs are allowed.');
   const host=parsed.hostname.toLowerCase().replace(/\.$/,'');
   const external=parsed.protocol!=='https:' || type==='deeplink' || BLOCKED_FRAME_HOSTS.some(h=>host===h||host.endsWith('.'+h));
