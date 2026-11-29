@@ -1931,3 +1931,22 @@
 [data-lucide] { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
 @media (max-width: 640px) { .topbar { left:8px;right:8px;gap:4px; } .topbar-group { min-width:0; } .ws-pill { padding:5px 6px; } .clock-pill,.kbd-hint { display:none; } .win-ctrl-btn { min-width:28px;min-height:28px; } .empty-stage-hint { padding:16px; } }
 @media (pointer:coarse) { .icon-btn { min-width:40px; min-height:40px; } }
+
+/* Compact workspace: scroll controls rather than hiding actions or clipping tabs. */
+[hidden] { display: none !important; }
+.native-apps-btn { width: 100%; justify-content: center; min-height: 44px; margin-bottom: 8px; }
+:where(button,a,input,textarea,select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.floating-window { will-change: auto; }
+.floating-window.dragging, .floating-window.resizing { will-change: transform; }
+@media (max-width: 760px) {
+  .topbar { overflow-x: auto; overflow-y: hidden; justify-content: flex-start; scrollbar-width: none; height: 48px; pointer-events: auto; }
+  .topbar::-webkit-scrollbar { display: none; }
+  .topbar-group { flex: 0 0 auto; max-width: none; }
+  #workspaceTabs { flex: 0 0 auto; }
+  .topbar .icon-btn { min-width: 36px; min-height: 36px; }
+  .floating-window:not(.minimized):not(.split-pane):not(.fullscreen):not(.custom-sized) { height: calc(100dvh - 148px); }
+}
+@media (pointer: coarse) { .win-ctrl-btn { min-width: 36px; min-height: 36px; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}

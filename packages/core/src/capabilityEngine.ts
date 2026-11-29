@@ -2,8 +2,9 @@
 export const BLOCKED_FRAME_HOSTS = Object.freeze(['github.com','google.com','linear.app','figma.com','notion.so','slack.com','x.com','twitter.com','spotify.com','apple.com','youtube.com','whatsapp.com']);
 export const ALLOWED_PROTOCOLS = Object.freeze(['https:','http:']);
 export const SAFE_DEEP_LINK_SCHEMES = Object.freeze(['orbit:','shortcuts:','obsidian:','linear:','figma:','spotify:','mailto:','tel:']);
-const invalid = error => ({valid:false,error});
-export function sanitizeAndInspectTarget(rawUrl, type='web', platform='web') {
+export interface LaunchDecision { valid: boolean; url?: string; mode?: 'native-panel' | 'sandboxed-iframe' | 'external-fallback' | 'native-deeplink'; badge?: string; reason?: string; error?: string }
+const invalid = (error: string): LaunchDecision => ({valid:false,error});
+export function sanitizeAndInspectTarget(rawUrl: unknown, type: string='web', platform: string='web'): LaunchDecision {
   if (!['web','pwa','deeplink','shortcut','builtin'].includes(type)) return invalid('Unknown app type.');
   if (type === 'builtin' || (type === 'shortcut' && !rawUrl)) return {valid:true,url:'',mode:'native-panel',badge:'Native Panel',reason:'Local Orbit tool.'};
   if (typeof rawUrl !== 'string' || rawUrl.length > 4096 || /[\x00-\x1f\x7f\\]/.test(rawUrl)) return invalid('Invalid target characters or length.');

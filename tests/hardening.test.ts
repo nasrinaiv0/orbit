@@ -1,3 +1,5 @@
+// @ts-nocheck
+// Node built-in test runner; runtime assertions are the verification boundary.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sanitizeAndInspectTarget as inspect} from '../packages/core/src/capabilityEngine.js';

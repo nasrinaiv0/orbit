@@ -1,0 +1,44 @@
+name: Orbit
+options:
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  Orbit:
+    type: application
+    platform: iOS
+    sources:
+      - Orbit
+      - path: generated/Workspace
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.orbit.launcher
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Orbit
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: '1,2'
+        MARKETING_VERSION: '1.0.0'
+        CURRENT_PROJECT_VERSION: '1'
+  OrbitUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: OrbitUITests
+    dependencies:
+      - target: Orbit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.orbit.launcher.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Orbit:
+    build:
+      targets:
+        Orbit: all
+        OrbitUITests: [test]
+    test:
+      targets: [OrbitUITests]

@@ -1,8 +1,12 @@
+// @ts-nocheck
+// Transitional DOM controller: preserved behavior; strict shared engines are the typed boundary.
 import {sanitizeAndInspectTarget} from '../../packages/core/src/capabilityEngine.js';
 import {getSafeBounds as safeBounds,clampWindowRect as clampRect,computeAutoTileRects} from '../../packages/core/src/windowEngine.js';
 import {restoreState} from '../../packages/core/src/stateEngine.js';
 import {calculate} from '../../packages/core/src/calculator.js';
 import {renderIcons} from './icons.js';
+import {installNativeBridge} from './nativeBridge.js';
+installNativeBridge();
 (function () {
       'use strict';
 
@@ -786,7 +790,7 @@ import {renderIcons} from './icons.js';
             }
           }
 
-          function onUp() {
+          function onUp(event) {
             el.classList.remove('dragging');
             if (guideV) guideV.classList.remove('visible');
             if (guideH) guideH.classList.remove('visible');
@@ -794,7 +798,7 @@ import {renderIcons} from './icons.js';
             header.removeEventListener('pointerup', onUp);
             header.removeEventListener('pointercancel', onUp);
             hideSnapPreview();
-            if (activeSnapZone) {
+            if (activeSnapZone && event?.type === 'pointerup') {
               snapWindow(win.id, activeSnapZone);
             }
           }

@@ -3,3 +3,11 @@ dist/
 .env*
 !.env.example
 .DS_Store
+.test-build/
+__pycache__/
+apps/android/generated/
+apps/android/.gradle/
+apps/android/app/build/
+apps/ios/generated/
+apps/ios/Orbit.xcodeproj/
+artifacts/

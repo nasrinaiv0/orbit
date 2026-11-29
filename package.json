@@ -4,11 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "build": "node scripts/build.mjs",
-    "dev": "python3 -m http.server 4173"
+    "test": "python3 scripts/validate.py",
+    "build": "python3 scripts/build.py",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "python3 -m http.server 4173 --directory dist"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
   }
 }
