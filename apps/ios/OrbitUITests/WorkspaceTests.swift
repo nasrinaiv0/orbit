@@ -2,9 +2,12 @@ import XCTest
 final class WorkspaceTests: XCTestCase {
     func testNativeAppLinksMenu() {
         let app = XCUIApplication(); app.launch()
-        let links = app.webViews.buttons["App links"]
-        XCTAssertTrue(links.waitForExistence(timeout: 30))
-        links.tap()
+        let links = app.webViews.buttons.matching(NSPredicate(format: "label == %@", "App links"))
+        let quick = links.firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 30))
+        XCTAssertEqual(links.count, 1, "Quick app links control must be unique")
+        XCTAssertTrue(quick.isHittable)
+        quick.tap()
         XCTAssertTrue(app.alerts["App links"].waitForExistence(timeout: 10))
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); screenshot.name = "Orbit native app links"; screenshot.lifetime = .keepAlways; add(screenshot)
         app.alerts.buttons["Done"].tap()

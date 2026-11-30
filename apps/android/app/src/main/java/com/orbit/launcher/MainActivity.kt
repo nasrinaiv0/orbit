@@ -1,6 +1,11 @@
 package com.orbit.launcher
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -71,6 +76,33 @@ class MainActivity : Activity() {
         if (scheme in setOf("https", "http") && (url.host.isNullOrBlank() || url.userInfo != null)) return
         try { startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: Exception) { Toast.makeText(this, "No app can open this link", Toast.LENGTH_SHORT).show() }
+    }
+    internal fun showEdgeSettings() {
+        val running = EdgeLauncherService.active
+        val dialog = AlertDialog.Builder(this).setTitle("Floating edge launcher")
+            .setMessage("Show a small, movable Orbit handle above other apps. It opens only your pinned installed apps, never reads other screens, and can be stopped at any time. Android may hide it on protected screens.")
+            .setNegativeButton("Cancel", null)
+        if (running) dialog.setPositiveButton("Stop floating edge") { _, _ -> stopService(Intent(this, EdgeLauncherService::class.java)) }
+        else dialog.setPositiveButton("Enable floating edge") { _, _ ->
+            when {
+                !Settings.canDrawOverlays(this) -> {
+                    Toast.makeText(this, "Allow display over other apps, then return and enable again", Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                        .onFailure { Toast.makeText(this, "Open Android overlay settings manually", Toast.LENGTH_LONG).show() }
+                }
+                Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 41)
+                    Toast.makeText(this, "Allow notifications for the visible stop control, then enable again", Toast.LENGTH_LONG).show()
+                }
+                !getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() -> {
+                    Toast.makeText(this, "Enable Orbit notifications before starting the floating edge", Toast.LENGTH_LONG).show()
+                    runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
+                }
+                else -> runCatching { startForegroundService(Intent(this, EdgeLauncherService::class.java)) }
+                    .onFailure { Toast.makeText(this, "Floating edge unavailable", Toast.LENGTH_SHORT).show() }
+            }
+        }
+        dialog.show()
     }
     private fun pickInstalledApps() { catalog.show() }
     override fun onDestroy() { catalog.close(); workspace.stopLoading(); workspace.destroy(); super.onDestroy() }

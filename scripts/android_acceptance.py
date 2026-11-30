@@ -72,6 +72,51 @@ for _ in range(12):
     time.sleep(2)
 else:
     raise AssertionError('Native Settings was not the resumed app')
+# Explicit emulator-only permission setup. Never grant permission in production code.
+def window_present(title):
+    return title in adb('shell','dumpsys','window','windows').decode(errors='replace')
+def wait_for(predicate, description):
+    for _ in range(15):
+        if predicate(): return
+        time.sleep(1)
+    raise AssertionError(description)
+adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
+open_catalog()
+adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','ignore')
+tap(name('Floating edge'))
+tap(name('Enable floating edge'))
+time.sleep(2)
+assert not window_present('OrbitEdgeHandle'), 'Overlay appeared without consent'
+# Return to the workspace before a second explicit enable. Grant only on test emulator.
+adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
+adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','allow')
+adb('shell','pm','grant','com.orbit.launcher','android.permission.POST_NOTIFICATIONS')
+open_catalog()
+tap(name('Floating edge'))
+tap(name('Enable floating edge'))
+wait_for(lambda: window_present('OrbitEdgeHandle'), 'User-enabled edge handle missing')
+adb('shell','input','keyevent','KEYCODE_HOME')
+wait_for(lambda: window_present('OrbitEdgeHandle'), 'Edge handle not visible after Home')
+(ARTIFACTS/'edge-handle-over-home.png').write_bytes(adb('exec-out','screencap','-p'))
+# Non-focusable handle is not guaranteed to be exposed in the active accessibility tree.
+# Window-manager geometry is the source of coordinates; never fake the overlay.
+windows=adb('shell','dumpsys','window','windows').decode(errors='replace')
+block=next((b for b in re.split(r'\n  Window #',windows) if 'OrbitEdgeHandle' in b), '')
+frame=re.search(r'mFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block) or re.search(r'\bframe=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
+if frame:
+    x1,y1,x2,y2=map(int,frame.groups()); adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
+else:
+    # Default centered right-edge handle; emulator remains portrait and no drag occurred.
+    size=re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1]
+    width,height=map(int,size); adb('shell','input','tap',str(width-20),str(height//2))
+wait_for(lambda: window_present('OrbitEdgePanel'), 'Edge panel did not open')
+(ARTIFACTS/'edge-pinned-apps.png').write_bytes(adb('exec-out','screencap','-p'))
+tap(lambda a: a.get('content-desc','').startswith('Launch pinned ') and '(com.android.settings)' in a.get('content-desc',''))
+wait_for(lambda: any('com.android.settings/' in line for line in adb('shell','dumpsys','activity','activities').decode(errors='replace').splitlines() if 'mResumedActivity' in line or 'topResumedActivity' in line), 'Edge did not launch real Settings')
+(ARTIFACTS/'edge-real-settings.png').write_bytes(adb('exec-out','screencap','-p'))
+adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','ignore')
+wait_for(lambda: not window_present('OrbitEdgeHandle') and not window_present('OrbitEdgePanel'), 'Revoked overlay remains visible')
+print('Overlay consent, pinned real app launch and revocation passed')
 adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
 open_catalog()
 tap(lambda a: a.get('content-desc','').startswith('Remove ') and '(com.android.settings)' in a.get('content-desc',''))

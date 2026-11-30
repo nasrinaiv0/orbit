@@ -15,10 +15,11 @@ export function installNativeBridge(): void {
     const picker = document.getElementById(id);
     if (!picker) continue;
     picker.hidden = false;
-    const label = android ? 'Installed apps' : 'App links';
+    const baseLabel = android ? 'Installed apps' : 'App links';
+    const label = id === 'nativeQuickAppsBtn' ? baseLabel : id === 'nativeSideAppsBtn' ? `${baseLabel} (side menu)` : `${baseLabel} (setup)`;
     picker.setAttribute('aria-label', label);
     picker.setAttribute('title', label);
-    if (id !== 'nativeQuickAppsBtn') picker.textContent = label;
+    if (id !== 'nativeQuickAppsBtn') picker.textContent = baseLabel;
     picker.addEventListener('click', event => { if (event.isTrusted) send({action:'pickInstalledApps'}); });
   }
   document.addEventListener('click', event => {
