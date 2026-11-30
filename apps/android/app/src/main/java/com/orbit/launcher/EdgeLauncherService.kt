@@ -92,7 +92,10 @@ class EdgeLauncherService : Service() {
     @Suppress("DEPRECATION")
     private fun bounds(): Pair<Int, Int> = if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
         else android.util.DisplayMetrics().also { wm.defaultDisplay.getMetrics(it) }.let { it.widthPixels to it.heightPixels }
-    private fun clamp(y: Int): Int { val limit = ((bounds().second - dp(160)) / 2).coerceAtLeast(0); return y.coerceIn(-limit, limit) }
+    private fun clamp(y: Int): Int {
+        val limit = ((bounds().second - dp(160)) / 2).coerceAtLeast(0)
+        return y.coerceIn(-limit, limit)
+    }
     private fun surface(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     private fun params(w: Int, h: Int, focus: Boolean, title: String) = WindowManager.LayoutParams(w,h,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         if (focus) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -100,20 +103,39 @@ class EdgeLauncherService : Service() {
     private fun attachHandle() {
         if (!eligible() || handle != null || panel != null) return
         val layout = params(dp(48),dp(96),false,"OrbitEdgeHandle")
-        val button = Button(windowContext).apply {
+        offset = layout.y
+        val button = object : Button(windowContext) {
+            override fun performClick(): Boolean = super.performClick()
+        }.apply {
             text = "‹"; textSize = 30f; isAllCaps = false; contentDescription = "Orbit floating edge"; setTextColor(Color.WHITE)
             setPadding(0,0,0,0); background = surface(Color.rgb(38,66,111),18)
             setOnClickListener { openPanel() }
         }
         val slop = ViewConfiguration.get(this).scaledTouchSlop
-        var down = 0f; var initial = 0; var moved = false
+        var down = 0f; var initial = 0; var moved = false; var activePointer = MotionEvent.INVALID_POINTER_ID
+        var scheduled = false
+        val update = Runnable {
+            scheduled = false
+            if (handle === button && layout.y != offset) {
+                layout.y = offset
+                runCatching { wm.updateViewLayout(button, layout) }.onFailure { stopSelf() }
+            }
+        }
+        fun flush() { button.removeCallbacks(update); update.run() }
+        fun schedule() { if (!scheduled) { scheduled = true; button.postOnAnimation(update) } }
         button.setOnTouchListener { view, event ->
             when(event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { down = event.rawY; initial = layout.y; moved = false; true }
-                MotionEvent.ACTION_MOVE -> { val delta = event.rawY - down; if (abs(delta) > slop) moved = true
-                    if (moved) { offset = clamp(initial + delta.toInt()); layout.y = offset; runCatching { wm.updateViewLayout(view,layout) } }; true }
-                MotionEvent.ACTION_UP -> { if (!moved) view.performClick(); true }
-                MotionEvent.ACTION_CANCEL -> { if (moved) { offset = clamp(initial); layout.y = offset; runCatching { wm.updateViewLayout(view,layout) } }; true }
+                MotionEvent.ACTION_DOWN -> { activePointer = event.getPointerId(0); down = event.rawY; initial = offset; moved = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount == 1 && event.getPointerId(0) == activePointer) {
+                        val delta = event.rawY - down
+                        if (abs(delta) > slop) moved = true
+                        if (moved) { offset = clamp(initial + delta.toInt()); schedule() }
+                    }; true
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> { moved = true; activePointer = MotionEvent.INVALID_POINTER_ID; offset = clamp(initial); flush(); true }
+                MotionEvent.ACTION_UP -> { flush(); if (!moved && activePointer != MotionEvent.INVALID_POINTER_ID) view.performClick(); activePointer = MotionEvent.INVALID_POINTER_ID; true }
+                MotionEvent.ACTION_CANCEL -> { offset = clamp(initial); flush(); activePointer = MotionEvent.INVALID_POINTER_ID; true }
                 else -> true
             }
         }
