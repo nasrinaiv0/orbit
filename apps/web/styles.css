@@ -1956,3 +1956,14 @@
   .dock-shell[data-position="bottom"] .dock-bar { max-width:calc(100vw - 24px); justify-content:flex-start; box-sizing:border-box; }
   .dock-shell[data-position="bottom"] .dock-item { flex-shrink:0; }
 }
+
+/* Phase 5: bound transitions to visual properties; preserve keyboard and touch affordances. */
+@media (pointer: coarse) {
+  .topbar .icon-btn, #nativeQuickAppsBtn { min-width: 44px; min-height: 44px; }
+  .topbar { min-height: 48px; }
+  .dock-shell[data-position="bottom"] .dock-item { min-width:44px; min-height:44px; }
+}
+@media (max-width:640px) {
+  .dock-shell[data-position="bottom"] .dock-bar { overflow-x:auto; overscroll-behavior-x:contain; scroll-padding-inline:8px; }
+}
+.floating-window.dragging, .floating-window.resizing { will-change:auto; }

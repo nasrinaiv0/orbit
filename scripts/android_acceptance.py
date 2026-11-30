@@ -6,35 +6,62 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = ROOT / 'artifacts/android'; ARTIFACTS.mkdir(parents=True, exist_ok=True)
 def adb(*args): return subprocess.check_output(['adb', *args], timeout=60)
+import re
+import sys
+
+def capture_failure():
+    # Diagnostic evidence is never treated as a passing screenshot.
+    commands = {'failure-screen.png': ('exec-out','screencap','-p'),
+                'failure-logcat.txt': ('logcat','-d','-t','1500'),
+                'failure-activities.txt': ('shell','dumpsys','activity','activities'),
+                'failure-windows.txt': ('shell','dumpsys','window','windows')}
+    for name, args in commands.items():
+        try: (ARTIFACTS / name).write_bytes(adb(*args))
+        except (subprocess.SubprocessError, OSError): pass
+
+original_hook = sys.excepthook
+def failure_hook(kind, value, traceback):
+    capture_failure()
+    original_hook(kind, value, traceback)
+sys.excepthook = failure_hook
+
+def dump():
+    # Delete stale results. UIAutomator may report success but return no XML on a cold boot.
+    try:
+        adb('shell','rm','-f','/sdcard/orbit-ui.xml')
+        adb('shell','uiautomator','dump','/sdcard/orbit-ui.xml')
+        raw = adb('shell','cat','/sdcard/orbit-ui.xml')
+        root = ET.fromstring(raw)
+        if root.tag == 'hierarchy' and root.find('node') is not None:
+            return root, raw
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError) as error:
+        print(f'Transient UI dump unavailable: {type(error).__name__}', flush=True)
+    return None, b''
+
+def find(predicate, attempts=12):
+    for _ in range(attempts):
+        tree, _ = dump()
+        if tree is not None:
+            for node in tree.iter('node'):
+                if predicate(node.attrib): return node.attrib
+        time.sleep(2)
+    raise AssertionError('Expected real device UI element missing after bounded retries')
+
 adb('install', '-r', str(ROOT / 'apps/android/app/build/outputs/apk/debug/app-debug.apk'))
 adb('shell', 'am', 'start', '-W', '-n', 'com.orbit.launcher/.MainActivity')
-for _ in range(12):
+for _ in range(15):
     time.sleep(3)
-    adb('shell', 'uiautomator', 'dump', '/sdcard/orbit-ui.xml')
-    xml = adb('shell', 'cat', '/sdcard/orbit-ui.xml')
-    tree = ET.fromstring(xml)
+    tree, xml = dump()
+    if tree is None: continue
     labels = [x.attrib.get('text','') + ' ' + x.attrib.get('content-desc','') for x in tree.iter('node')]
     if any('Focus' in value for value in labels) and any('Universal Search' in value for value in labels):
         (ARTIFACTS / 'workspace.xml').write_bytes(xml)
         (ARTIFACTS / 'workspace.png').write_bytes(adb('exec-out', 'screencap', '-p'))
         print('Android workspace rendered and accessible'); break
 else:
-    raise SystemExit('Android runtime initialization/accessibility gate failed')
+    raise AssertionError('Android runtime initialization/accessibility gate failed')
 
-# An actual system app must appear, survive an Orbit process restart as a pin,
-# and launch its real Android component. No mocked package list or web URL.
-import re
-
-def dump():
-    adb('shell', 'uiautomator', 'dump', '/sdcard/orbit-ui.xml')
-    return ET.fromstring(adb('shell', 'cat', '/sdcard/orbit-ui.xml'))
-
-def find(predicate, attempts=8):
-    for _ in range(attempts):
-        for node in dump().iter('node'):
-            if predicate(node.attrib): return node.attrib
-        time.sleep(2)
-    raise AssertionError('Expected real device UI element missing')
+# The actual system app must appear and survive Orbit restart as a pin.
 
 def tap(predicate):
     attr = find(predicate)

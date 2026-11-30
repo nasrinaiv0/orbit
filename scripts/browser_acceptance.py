@@ -37,6 +37,24 @@ with server() as url, sync_playwright() as playwright:
             page.keyboard.press('Escape')
             expect(page.locator('#searchOverlay')).not_to_have_class('overlay-backdrop open')
             assert page.locator('body').bounding_box()['width'] <= width + 1
+            # Exercise typed DOM boundaries beyond the two initial windows.
+            if label == 'desktop':
+                for title, app_id, selector in [('Tasks','app-tasks','.task-form'), ('Focus','app-timer','.timer-digits'), ('Browser','app-browser','.browser-url-input')]:
+                    page.locator('#openSearchBtn').click()
+                    page.locator('#searchInput').fill(title)
+                    page.locator(f'[data-s-app="{app_id}"]').click()
+                    expect(page.locator(selector)).to_be_visible()
+                notes = page.locator('.floating-window[aria-label="Notes window"]')
+                page.locator('[data-dock-app="app-notes"]').click() if 'focused' not in (notes.get_attribute('class') or '').split() else None
+                header = notes.locator('.win-title-group')
+                box = header.bounding_box()
+                before = notes.bounding_box()
+                assert box and before
+                page.mouse.move(box['x']+30,box['y']+12)
+                page.mouse.down(); page.mouse.move(box['x']+90,box['y']+62,steps=15); page.mouse.up()
+                after = notes.bounding_box()
+                assert after and (abs(after['x']-before['x'])>10 or abs(after['y']-before['y'])>10), 'Drag failed to move real window'
+                page.screenshot(path=str(ARTIFACTS / 'desktop-drag.png'), animations='disabled')
             assert not errors, errors
             context.close()
             print(f'{label}: rendered workspace and search passed')

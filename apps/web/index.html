@@ -414,7 +414,7 @@
   <!-- Floating Window Aspect Ratio Menu -->
   <div id="ratioMenu" class="ratio-menu" role="menu" aria-label="Window Aspect Ratio Presets"></div>
 
-  <!-- Sync / Add Real Downloaded Device Apps Modal -->
+  <!-- Suggested web shortcuts modal -->
   <div id="deviceAppsOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Add web shortcuts">
     <div class="modal-panel" style="max-width:540px;">
       <div class="modal-header">
@@ -422,13 +422,13 @@
           <i data-lucide="smartphone" style="width:17px;height:17px;color:var(--accent);"></i>
           <h2 class="modal-title">Add web shortcuts</h2>
         </div>
-        <button id="closeDeviceAppsBtn" class="win-ctrl-btn" aria-label="Close Device Apps Modal">
+        <button id="closeDeviceAppsBtn" class="win-ctrl-btn" aria-label="Close web shortcuts">
           <i data-lucide="x" style="width:16px;height:16px;"></i>
         </button>
       </div>
       <div class="modal-body">
         <p style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
-          Choose web shortcuts or import a JSON list. The browser cannot discover installed apps; native integration is not included in this web build.
+          Add website shortcuts or import a JSON list of names and URLs. Installed applications are available separately through the native Orbit host.
         </p>
         <button id="nativeAppsBtn" class="pill-action primary native-apps-btn" hidden type="button">Device apps</button>
         <div id="deviceAppsPicker" class="device-app-grid"></div>

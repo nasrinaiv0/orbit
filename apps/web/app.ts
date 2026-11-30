@@ -1,14 +1,27 @@
-// @ts-nocheck
-// Transitional DOM controller: preserved behavior; strict shared engines are the typed boundary.
+// Typed DOM controller. Static markup references are checked before use.
 import {sanitizeAndInspectTarget} from '../../packages/core/src/capabilityEngine.js';
-import {getSafeBounds as safeBounds,clampWindowRect as clampRect,computeAutoTileRects} from '../../packages/core/src/windowEngine.js';
-import {restoreState} from '../../packages/core/src/stateEngine.js';
+import {getSafeBounds as safeBounds,clampWindowRect as clampRect,computeAutoTileRects,type Rect} from '../../packages/core/src/windowEngine.js';
+import {restoreState, choices, type CatalogApp, type OrbitState, type OrbitSettings} from '../../packages/core/src/stateEngine.js';
 import {calculate} from '../../packages/core/src/calculator.js';
+import {createFrameCoalescer} from '../../packages/core/src/frameCoalescer.js';
 import {renderIcons} from './icons.js';
 import {installNativeBridge} from './nativeBridge.js';
 installNativeBridge();
 (function () {
       'use strict';
+      function requiredId<T extends HTMLElement>(id: string, ctor: {new(): T}): T {
+        const el = document.getElementById(id);
+        if (!(el instanceof ctor)) throw new Error(`Missing or invalid Orbit element: ${id}`);
+        return el;
+      }
+      function requiredQuery<T extends Element>(root: ParentNode, selector: string, ctor: {new(): T}): T {
+        const el = root.querySelector(selector);
+        if (!(el instanceof ctor)) throw new Error(`Missing or invalid Orbit selector: ${selector}`);
+        return el;
+      }
+      const displayScheduler = {request: (callback: () => void) => requestAnimationFrame(callback), cancel: (id: number) => cancelAnimationFrame(id)};
+      function settingKey(value: string|null): value is keyof OrbitSettings { return value !== null && Object.hasOwn(choices,value); }
+
 
       /* =========================================================
          1. SECURITY & CAPABILITY DETECTION ENGINE
@@ -18,7 +31,7 @@ installNativeBridge();
          ========================================================= */
       const STORAGE_KEY = 'orbit_launcher_v1';
 
-      const DEFAULT_APPS = [
+      const DEFAULT_APPS: CatalogApp[] = [
         {
           id: 'app-browser',
           name: 'Browser',
@@ -208,7 +221,7 @@ installNativeBridge();
         }
       ];
 
-      const DEFAULT_STATE = {
+      const DEFAULT_STATE: OrbitState = {
         apps: DEFAULT_APPS,
         folders: [
           { id: 'folder-design', name: 'Workspace Tools', appIds: ['app-linear', 'app-figma'] }
@@ -290,29 +303,31 @@ installNativeBridge();
       }
 
       let state = loadState();
-      let windows = []; // Runtime window instances
+      interface RuntimeWindow extends Rect { id:string; appId:string; prevRect:Rect|null; z:number; minimized:boolean; maximized:boolean; fullscreen:boolean }
+      interface SplitSession { mode: 'vertical'|'horizontal'; winIds: [string,string]; ratio:number }
+      let windows: RuntimeWindow[] = []; // Runtime window instances
       let zCounter = 120;
-      let focusedWindowId = null;
+      let focusedWindowId: string|null = null;
       let libFilter = 'all';
-      let activeFolderId = null;
-      let editingAppId = null;
-      let timerIntervals = {};
+      let activeFolderId: string|null = null;
+      let editingAppId: string|null = null;
+      let timerIntervals: Record<string,number> = {};
       let resetConfirmPending = false;
 
       /* =========================================================
          3. DOM REFERENCES & UTILITIES
          ========================================================= */
-      const stage = document.getElementById('stage');
-      const snapPreview = document.getElementById('snapPreview');
-      const emptyHint = document.getElementById('emptyHint');
-      const dockShell = document.getElementById('dockShell');
-      const dockBar = document.getElementById('dockBar');
-      const workspaceTabs = document.getElementById('workspaceTabs');
-      const activeWinCount = document.getElementById('activeWinCount');
-      const toastStack = document.getElementById('toastStack');
-      const contextMenu = document.getElementById('contextMenu');
+      const stage = requiredId('stage', HTMLElement);
+      const snapPreview = requiredId('snapPreview', HTMLElement);
+      const emptyHint = requiredId('emptyHint', HTMLElement);
+      const dockShell = requiredId('dockShell', HTMLElement);
+      const dockBar = requiredId('dockBar', HTMLElement);
+      const workspaceTabs = requiredId('workspaceTabs', HTMLElement);
+      const activeWinCount = requiredId('activeWinCount', HTMLElement);
+      const toastStack = requiredId('toastStack', HTMLElement);
+      const contextMenu = requiredId('contextMenu', HTMLElement);
 
-      function showToast(msg) {
+      function showToast(msg: string) {
         const el = document.createElement('div');
         el.className = 'toast';
         el.textContent = msg;
@@ -330,12 +345,12 @@ installNativeBridge();
       }
 
       function getSafeBounds() { return safeBounds({width:window.innerWidth,height:window.innerHeight},state.settings.dockPosition); }
-      function clampWindowRect(rect) { return clampRect(rect,getSafeBounds(),240,180); }
+      function clampWindowRect(rect: Rect) { return clampRect(rect,getSafeBounds(),240,180); }
 
       /* =========================================================
          4. APPLY THEME & PERSONALIZATION SETTINGS
          ========================================================= */
-      function resolveTheme(pref) {
+      function resolveTheme(pref: string) {
         if (pref === 'system') {
           return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
         }
@@ -348,24 +363,24 @@ installNativeBridge();
         document.documentElement.setAttribute('data-accent', s.accent);
         document.documentElement.setAttribute('data-surface', s.surface);
         document.documentElement.setAttribute('data-motion', s.motion);
-        document.getElementById('workspaceBg').setAttribute('data-wallpaper', s.wallpaper);
+        requiredId('workspaceBg', HTMLElement).setAttribute('data-wallpaper', s.wallpaper);
 
         dockShell.setAttribute('data-position', s.dockPosition);
         if (s.dockPosition !== 'bubble' && s.dockPosition !== 'edge') {
           dockShell.classList.remove('expanded');
         }
 
-        const sizeMap = { compact: ['38px', '44px', '12px'], standard: ['44px', '52px', '16px'], large: ['52px', '60px', '20px'] };
+        const sizeMap: Record<string,string[]> = { compact: ['38px', '44px', '12px'], standard: ['44px', '52px', '16px'], large: ['52px', '60px', '20px'] };
         const [dockPx, gridPx, gapPx] = sizeMap[s.dockSize] || sizeMap.standard;
         document.documentElement.style.setProperty('--dock-icon-size', dockPx);
         document.documentElement.style.setProperty('--grid-icon-size', gridPx);
         document.documentElement.style.setProperty('--grid-gap', gapPx);
 
         // Sync active buttons in settings drawer
-        document.querySelectorAll('[data-setting]').forEach(group => {
+        document.querySelectorAll<HTMLElement>('[data-setting]').forEach(group => {
           const key = group.getAttribute('data-setting');
-          group.querySelectorAll('[data-val]').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-val') === s[key]);
+          group.querySelectorAll<HTMLElement>('[data-val]').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-val') === (settingKey(key) ? s[key] : undefined));
           });
         });
 
@@ -375,7 +390,7 @@ installNativeBridge();
       /* =========================================================
          5. FLOATING WINDOW ENGINE
          ========================================================= */
-      function computeInitialRect(app, explicitRect) {
+      function computeInitialRect(app: CatalogApp, explicitRect?: Rect) {
         const b = getSafeBounds();
         if (explicitRect) return clampWindowRect(explicitRect);
 
@@ -413,12 +428,12 @@ installNativeBridge();
         });
       }
 
-      function openApp(appId, explicitRect) {
+      function openApp(appId: string|null, explicitRect?: Rect) {
         const app = state.apps.find(a => a.id === appId);
         if (!app) return;
 
         // Track recent
-        state.recentIds = [appId, ...state.recentIds.filter(id => id !== appId)].slice(0, 12);
+        state.recentIds = [app.id, ...state.recentIds.filter(id => id !== appId)].slice(0, 12);
         saveState();
 
         // If already open, focus or unminimize it
@@ -432,7 +447,7 @@ installNativeBridge();
         }
 
         const rect = computeInitialRect(app, explicitRect);
-        const win = {
+        const win: RuntimeWindow = {
           id: 'win-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
           appId: app.id,
           x: rect.x,
@@ -451,7 +466,7 @@ installNativeBridge();
         updateStageMeta();
       }
 
-      function focusWindow(winId) {
+      function focusWindow(winId: string|null) {
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         win.z = ++zCounter;
@@ -459,13 +474,14 @@ installNativeBridge();
         windows.forEach(w => {
           const el = document.getElementById(w.id);
           if (!el) return;
-          el.style.zIndex = w.z;
+          el.style.zIndex = String(w.z);
           el.classList.toggle('focused', w.id === focusedWindowId);
         });
         renderDock();
       }
 
-      function closeWindow(winId) {
+      function closeWindow(winId: string|null) {
+        if (winId === null) return;
         const idx = windows.findIndex(w => w.id === winId);
         if (idx === -1) return;
         if (timerIntervals[winId]) {
@@ -488,7 +504,8 @@ installNativeBridge();
         updateStageMeta();
       }
 
-      function minimizeWindow(winId) {
+      function minimizeWindow(winId: string|null) {
+        if (winId === null) return;
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         const app = state.apps.find(a => a.id === win.appId);
@@ -505,7 +522,8 @@ installNativeBridge();
         if (app) showToast(`Minimized ${app.name} to dock`);
       }
 
-      function toggleMaximize(winId) {
+      function toggleMaximize(winId: string|null) {
+        if (winId === null) return;
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         const b = getSafeBounds();
@@ -524,7 +542,7 @@ installNativeBridge();
         animateWindowRect(win);
         const el = document.getElementById(win.id);
         if (el) {
-          const maxBtn = el.querySelector('[data-action="maximize"]');
+          const maxBtn = el.querySelector<HTMLButtonElement>('[data-action="maximize"]');
           if (maxBtn) {
             maxBtn.innerHTML = `<i data-lucide="${win.fullscreen ? 'minimize-2' : 'maximize-2'}" style="width:13px;height:13px;"></i>`;
             maxBtn.title = win.fullscreen ? 'Exit Full Screen' : 'Full Screen';
@@ -534,7 +552,7 @@ installNativeBridge();
         focusWindow(winId);
       }
 
-      function snapWindow(winId, zone) {
+      function snapWindow(winId: string|null, zone: string) {
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         const b = getSafeBounds();
@@ -564,7 +582,7 @@ installNativeBridge();
         focusWindow(winId);
       }
 
-      function animateWindowRect(win) {
+      function animateWindowRect(win: RuntimeWindow) {
         const el = document.getElementById(win.id);
         if (!el) return;
         el.classList.add('snapping');
@@ -572,14 +590,14 @@ installNativeBridge();
         setTimeout(() => el.classList.remove('snapping'), 280);
       }
 
-      function syncWindowDOM(win) {
+      function syncWindowDOM(win: RuntimeWindow) {
         const el = document.getElementById(win.id);
         if (!el) return;
         el.style.left = win.x + 'px';
         el.style.top = win.y + 'px';
         el.style.width = win.w + 'px';
         el.style.height = win.h + 'px';
-        el.style.zIndex = win.z;
+        el.style.zIndex = String(win.z);
         el.classList.toggle('minimized', !!win.minimized);
         el.classList.toggle('fullscreen', !!win.fullscreen);
         el.classList.toggle('focused', win.id === focusedWindowId);
@@ -595,7 +613,7 @@ installNativeBridge();
       /* =========================================================
          6. WINDOW DOM BUILDER + DRAG / RESIZE / SNAP PHYSICS
          ========================================================= */
-      function createWindowDOM(win, app) {
+      function createWindowDOM(win: RuntimeWindow, app: CatalogApp) {
         const el = document.createElement('section');
         el.id = win.id;
         el.className = 'floating-window';
@@ -653,7 +671,7 @@ installNativeBridge();
         el.addEventListener('pointerdown', () => focusWindow(win.id));
 
         // Window header buttons
-        el.querySelectorAll('.win-ctrl-btn').forEach(btn => {
+        el.querySelectorAll<HTMLElement>('.win-ctrl-btn').forEach(btn => {
           btn.addEventListener('pointerdown', e => e.stopPropagation());
           btn.addEventListener('click', e => {
             e.stopPropagation();
@@ -669,14 +687,15 @@ installNativeBridge();
         });
 
         // Header drag + double-click maximize + magnetic edge snapping
-        const header = el.querySelector('.win-header');
+        const header = requiredQuery(el, '.win-header', HTMLElement);
         header.addEventListener('dblclick', e => {
-          if (e.target.closest('.win-controls')) return;
+          if ((e.target instanceof Element ? e.target : null)?.closest('.win-controls')) return;
           toggleMaximize(win.id);
         });
 
         header.addEventListener('pointerdown', e => {
-          if (e.target.closest('.win-controls')) return;
+          if (!e.isPrimary || e.button !== 0) return;
+          if ((e.target instanceof Element ? e.target : null)?.closest('.win-controls')) return;
           e.preventDefault();
           focusWindow(win.id);
 
@@ -684,14 +703,16 @@ installNativeBridge();
           const startY = e.clientY;
           const origX = win.x;
           const origY = win.y;
-          let activeSnapZone = null;
-          const guideV = document.getElementById('alignGuideV');
-          const guideH = document.getElementById('alignGuideH');
+          const original = {x:win.x,y:win.y,w:win.w,h:win.h,maximized:win.maximized,fullscreen:win.fullscreen};
+          const wasCustom = el.classList.contains('custom-sized');
+          let activeSnapZone: string|null = null;
+          const guideV = requiredId('alignGuideV', HTMLElement);
+          const guideH = requiredId('alignGuideH', HTMLElement);
 
           el.classList.add('dragging', 'custom-sized');
           header.setPointerCapture(e.pointerId);
 
-          function onMove(ev) {
+          function applyMove(ev: PointerEvent) {
             const dx = ev.clientX - startX;
             const dy = ev.clientY - startY;
             if ((win.maximized || win.fullscreen) && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
@@ -790,13 +811,19 @@ installNativeBridge();
             }
           }
 
-          function onUp(event) {
+          const frameQueue = createFrameCoalescer(applyMove, displayScheduler);
+          function onMove(event: PointerEvent) { if (event.pointerId === e.pointerId) frameQueue.push(event); }
+          function onUp(event: PointerEvent) {
+            if (event.pointerId !== e.pointerId) return;
+            if (event.type === 'pointerup') frameQueue.flush();
+            else { frameQueue.discard(); Object.assign(win, original); el.classList.toggle('custom-sized', wasCustom); syncWindowDOM(win); }
             el.classList.remove('dragging');
             if (guideV) guideV.classList.remove('visible');
             if (guideH) guideH.classList.remove('visible');
             header.removeEventListener('pointermove', onMove);
             header.removeEventListener('pointerup', onUp);
             header.removeEventListener('pointercancel', onUp);
+            header.removeEventListener('lostpointercapture', onUp);
             hideSnapPreview();
             if (activeSnapZone && event?.type === 'pointerup') {
               snapWindow(win.id, activeSnapZone);
@@ -806,25 +833,30 @@ installNativeBridge();
           header.addEventListener('pointermove', onMove);
           header.addEventListener('pointerup', onUp);
           header.addEventListener('pointercancel', onUp);
+          header.addEventListener('lostpointercapture', onUp);
         });
 
         // 8-direction resize handles
-        el.querySelectorAll('.resize-handle').forEach(handle => {
+        el.querySelectorAll<HTMLElement>('.resize-handle').forEach(handle => {
           handle.addEventListener('pointerdown', e => {
+            if (!e.isPrimary || e.button !== 0) return;
             if (window.innerWidth <= 640 && handle.getAttribute('data-dir') !== 'se') return;
             e.preventDefault();
             e.stopPropagation();
             focusWindow(win.id);
 
-            const dir = handle.getAttribute('data-dir');
+            const dir = handle.getAttribute('data-dir') || '';
+            if (!dir) return;
             const startX = e.clientX;
             const startY = e.clientY;
             const startRect = { x: win.x, y: win.y, w: win.w, h: win.h };
+            const original = {...startRect,maximized:win.maximized,fullscreen:win.fullscreen};
+            const wasCustom = el.classList.contains('custom-sized');
             const b = getSafeBounds();
             el.classList.add('resizing');
             handle.setPointerCapture(e.pointerId);
 
-            function onMove(ev) {
+            function applyMove(ev: PointerEvent) {
               const dx = ev.clientX - startX;
               const dy = ev.clientY - startY;
               let nx = startRect.x, ny = startRect.y, nw = startRect.w, nh = startRect.h;
@@ -851,21 +883,28 @@ installNativeBridge();
               syncWindowDOM(win);
             }
 
-            function onUp() {
+            const frameQueue = createFrameCoalescer(applyMove, displayScheduler);
+            function onMove(event: PointerEvent) { if (event.pointerId === e.pointerId) frameQueue.push(event); }
+            function onUp(event: PointerEvent) {
+              if (event.pointerId !== e.pointerId) return;
+              if (event.type === 'pointerup') frameQueue.flush();
+              else { frameQueue.discard(); Object.assign(win, original); el.classList.toggle('custom-sized', wasCustom); syncWindowDOM(win); }
               el.classList.remove('resizing');
               handle.removeEventListener('pointermove', onMove);
               handle.removeEventListener('pointerup', onUp);
               handle.removeEventListener('pointercancel', onUp);
+              handle.removeEventListener('lostpointercapture', onUp);
             }
 
             handle.addEventListener('pointermove', onMove);
             handle.addEventListener('pointerup', onUp);
             handle.addEventListener('pointercancel', onUp);
+            handle.addEventListener('lostpointercapture', onUp);
           });
         });
 
         // Populate interactive app content
-        const body = el.querySelector('.win-body');
+        const body = requiredQuery(el, '.win-body', HTMLElement);
         mountAppContent(body, app, win);
 
         stage.appendChild(el);
@@ -873,7 +912,7 @@ installNativeBridge();
         refreshIcons();
       }
 
-      function showSnapPreview(x, y, w, h) {
+      function showSnapPreview(x: number, y: number, w: number, h: number) {
         snapPreview.style.left = x + 'px';
         snapPreview.style.top = y + 'px';
         snapPreview.style.width = w + 'px';
@@ -887,7 +926,7 @@ installNativeBridge();
       /* =========================================================
          7. INTERACTIVE MINI-APPS & EMBEDDED WEB PANELS
          ========================================================= */
-      function mountAppContent(container, app, win) {
+      function mountAppContent(container: HTMLElement, app: CatalogApp, win: RuntimeWindow) {
         if (app.builtin === 'browser') {
           const bookmarks = [
             { label: 'Wikipedia', url: 'https://en.m.wikipedia.org/wiki/Multitasking' },
@@ -923,21 +962,21 @@ installNativeBridge();
             </div>
           `;
 
-          const urlInput = container.querySelector('.browser-url-input');
-          const frame = container.querySelector('[data-br="frame"]');
-          const extLink = container.querySelector('[data-br="ext"]');
-          const notice = container.querySelector('[data-br="notice"]');
-          const noticeExt = container.querySelector('[data-br="notice-ext"]');
+          const urlInput = requiredQuery(container, '.browser-url-input', HTMLInputElement);
+          const frame = requiredQuery(container, '[data-br="frame"]', HTMLIFrameElement);
+          const extLink = requiredQuery(container, '[data-br="ext"]', HTMLAnchorElement);
+          const notice = requiredQuery(container, '[data-br="notice"]', HTMLElement);
+          const noticeExt = requiredQuery(container, '[data-br="notice-ext"]', HTMLAnchorElement);
 
-          function navigateTo(raw, pushHistory = true) {
+          function navigateTo(raw: string, pushHistory = true) {
             let target = (raw || '').trim();
             if (!target) return;
             if (!/^[a-z][a-z0-9+.-]*:/i.test(target) && !target.includes('.')) {
               target = 'https://en.m.wikipedia.org/wiki/Special:Search?search=' + encodeURIComponent(target);
             }
             const check = sanitizeAndInspectTarget(target, 'web');
-            if (!check.valid) {
-              showToast(check.error);
+            if (!check.valid || !check.url) {
+              showToast(check.error || 'Invalid target');
               return;
             }
             urlInput.value = check.url;
@@ -956,21 +995,21 @@ installNativeBridge();
             }
           }
 
-          container.querySelector('[data-br="form"]').addEventListener('submit', e => {
+          requiredQuery(container, '[data-br="form"]', HTMLFormElement).addEventListener('submit', e => {
             e.preventDefault();
             navigateTo(urlInput.value, true);
           });
-          container.querySelector('[data-br="back"]').addEventListener('click', () => {
+          requiredQuery(container, '[data-br="back"]', HTMLButtonElement).addEventListener('click', () => {
             if (historyIdx > 0) { historyIdx--; navigateTo(historyStack[historyIdx], false); }
           });
-          container.querySelector('[data-br="fwd"]').addEventListener('click', () => {
+          requiredQuery(container, '[data-br="fwd"]', HTMLButtonElement).addEventListener('click', () => {
             if (historyIdx < historyStack.length - 1) { historyIdx++; navigateTo(historyStack[historyIdx], false); }
           });
-          container.querySelector('[data-br="reload"]').addEventListener('click', () => {
+          requiredQuery(container, '[data-br="reload"]', HTMLButtonElement).addEventListener('click', () => {
             navigateTo(historyStack[historyIdx], false);
           });
-          container.querySelectorAll('[data-bm]').forEach(btn => {
-            btn.addEventListener('click', () => navigateTo(btn.getAttribute('data-bm'), true));
+          container.querySelectorAll<HTMLElement>('[data-bm]').forEach(btn => {
+            btn.addEventListener('click', () => navigateTo(btn.getAttribute('data-bm') || '', true));
           });
           return;
         }
@@ -985,8 +1024,8 @@ installNativeBridge();
               <textarea id="${win.id}-ta" class="notes-textarea" placeholder="Write notes, ideas, or snippets…"></textarea>
             </div>
           `;
-          const ta = container.querySelector(`#${win.id}-ta`);
-          const counter = container.querySelector(`#${win.id}-chars`);
+          const ta = requiredQuery(container, `#${win.id}-ta`, HTMLTextAreaElement);
+          const counter = requiredQuery(container, `#${win.id}-chars`, HTMLElement);
           ta.value = state.appData.notes || '';
           counter.textContent = `${ta.value.length} characters`;
           ta.addEventListener('input', () => {
@@ -1021,22 +1060,22 @@ installNativeBridge();
                 </div>
               </div>
             `;
-            container.querySelector('.task-form').addEventListener('submit', e => {
+            requiredQuery(container, '.task-form', HTMLFormElement).addEventListener('submit', e => {
               e.preventDefault();
-              const inp = container.querySelector('input[type="text"]');
+              const inp = requiredQuery(container, 'input[type="text"]', HTMLInputElement);
               const val = inp.value.trim();
               if (!val) return;
               state.appData.tasks.unshift({ id: 't' + Date.now(), text: val, done: false });
               saveState();
               renderTasks();
             });
-            container.querySelectorAll('[data-toggle]').forEach(cb => {
+            container.querySelectorAll<HTMLInputElement>('[data-toggle]').forEach(cb => {
               cb.addEventListener('change', () => {
                 const t = state.appData.tasks.find(x => x.id === cb.getAttribute('data-toggle'));
                 if (t) { t.done = cb.checked; saveState(); renderTasks(); }
               });
             });
-            container.querySelectorAll('[data-del]').forEach(btn => {
+            container.querySelectorAll<HTMLElement>('[data-del]').forEach(btn => {
               btn.addEventListener('click', () => {
                 state.appData.tasks = state.appData.tasks.filter(x => x.id !== btn.getAttribute('data-del'));
                 saveState();
@@ -1068,9 +1107,9 @@ installNativeBridge();
               </div>
             </div>
           `;
-          const digits = container.querySelector(`#${win.id}-digits`);
-          const toggleBtn = container.querySelector(`#${win.id}-toggle`);
-          const resetBtn = container.querySelector(`#${win.id}-reset`);
+          const digits = requiredQuery(container, `#${win.id}-digits`, HTMLElement);
+          const toggleBtn = requiredQuery(container, `#${win.id}-toggle`, HTMLButtonElement);
+          const resetBtn = requiredQuery(container, `#${win.id}-reset`, HTMLButtonElement);
 
           const draw = () => {
             const m = String(Math.floor(remaining / 60)).padStart(2, '0');
@@ -1107,7 +1146,7 @@ installNativeBridge();
             draw();
           });
 
-          container.querySelectorAll('[data-preset]').forEach(btn => {
+          container.querySelectorAll<HTMLElement>('[data-preset]').forEach(btn => {
             btn.addEventListener('click', () => {
               clearInterval(timerIntervals[win.id]);
               running = false;
@@ -1137,15 +1176,16 @@ installNativeBridge();
               </div>
             </div>
           `;
-          const valEl = container.querySelector(`#${win.id}-val`);
-          const exprEl = container.querySelector(`#${win.id}-expr`);
+          const valEl = requiredQuery(container, `#${win.id}-val`, HTMLElement);
+          const exprEl = requiredQuery(container, `#${win.id}-expr`, HTMLElement);
           const updateCalc = () => { valEl.textContent = current; exprEl.textContent = expr; };
 
           const evalSafe = calculate;
 
-          container.querySelectorAll('[data-key]').forEach(btn => {
+          container.querySelectorAll<HTMLElement>('[data-key]').forEach(btn => {
             btn.addEventListener('click', () => {
               const k = btn.getAttribute('data-key');
+              if (k === null) return;
               if (k === 'C') { current = '0'; expr = ''; }
               else if (k === '⌫') { current = current.length > 1 ? current.slice(0, -1) : '0'; }
               else if (k === '±') { current = current.startsWith('-') ? current.slice(1) : (current === '0' ? '0' : '-' + current); }
@@ -1262,15 +1302,15 @@ installNativeBridge();
           </button>
         `).join('');
 
-        workspaceTabs.querySelectorAll('[data-ws-id]').forEach(btn => {
+        workspaceTabs.querySelectorAll<HTMLElement>('[data-ws-id]').forEach(btn => {
           btn.addEventListener('click', () => switchWorkspace(btn.getAttribute('data-ws-id')));
         });
       }
 
-      function switchWorkspace(wsId) {
+      function switchWorkspace(wsId: string|null) {
         const ws = state.workspaces.find(w => w.id === wsId);
         if (!ws) return;
-        state.activeWorkspaceId = wsId;
+        state.activeWorkspaceId = ws.id;
         saveState();
 
         // Clear current windows cleanly
@@ -1298,7 +1338,7 @@ installNativeBridge();
         const pinnedApps = state.apps.filter(a => a.pinned);
         const unpinnedOpen = windows
           .map(w => state.apps.find(a => a.id === w.appId))
-          .filter(a => a && !a.pinned);
+          .filter((a): a is CatalogApp => a !== undefined && !a.pinned);
 
         const dockItems = [...pinnedApps, ...unpinnedOpen];
 
@@ -1324,7 +1364,7 @@ installNativeBridge();
           </button>
         `;
 
-        dockBar.querySelectorAll('[data-dock-app]').forEach(btn => {
+        dockBar.querySelectorAll<HTMLElement>('[data-dock-app]').forEach(btn => {
           const appId = btn.getAttribute('data-dock-app');
           btn.addEventListener('click', () => {
             const win = windows.find(w => w.appId === appId);
@@ -1346,8 +1386,8 @@ installNativeBridge();
       }
 
       function renderLibrary() {
-        const grid = document.getElementById('libraryGrid');
-        const q = (document.getElementById('libSearchInput').value || '').trim().toLowerCase();
+        const grid = requiredId('libraryGrid', HTMLElement);
+        const q = (requiredId('libSearchInput', HTMLInputElement).value || '').trim().toLowerCase();
 
         // Determine apps inside folders
         const folderedIds = new Set(state.folders.flatMap(f => f.appIds));
@@ -1357,7 +1397,7 @@ installNativeBridge();
         if (libFilter === 'all' || libFilter === 'folders') {
           const matchingFolders = state.folders.filter(f => !q || f.name.toLowerCase().includes(q));
           tilesHtml += matchingFolders.map(folder => {
-            const previewApps = folder.appIds.slice(0, 4).map(id => state.apps.find(a => a.id === id)).filter(Boolean);
+            const previewApps = folder.appIds.slice(0, 4).map(id => state.apps.find(a => a.id === id)).filter((value): value is NonNullable<typeof value> => value != null);
             return `
               <div class="app-tile" data-folder-id="${folder.id}" tabindex="0" role="button" aria-label="Folder ${escapeHtml(folder.name)}">
                 <div class="app-tile-icon" style="background:transparent;box-shadow:none;">
@@ -1375,7 +1415,7 @@ installNativeBridge();
         if (libFilter !== 'folders') {
           let list = state.apps;
           if (libFilter === 'favorites') list = list.filter(a => a.favorite);
-          else if (libFilter === 'recent') list = state.recentIds.map(id => state.apps.find(a => a.id === id)).filter(Boolean);
+          else if (libFilter === 'recent') list = state.recentIds.map(id => state.apps.find(a => a.id === id)).filter((value): value is NonNullable<typeof value> => value != null);
           else if (libFilter === 'all' && !q) list = list.filter(a => !folderedIds.has(a.id));
 
           if (q) list = list.filter(a => a.name.toLowerCase().includes(q));
@@ -1394,7 +1434,7 @@ installNativeBridge();
         grid.innerHTML = tilesHtml || `<div style="grid-column:1/-1;text-align:center;padding:32px;color:var(--text-muted);font-size:13px;">No matching apps or folders.</div>`;
 
         // Attach tile events + drag-to-folder creation
-        grid.querySelectorAll('[data-folder-id]').forEach(tile => {
+        grid.querySelectorAll<HTMLElement>('[data-folder-id]').forEach(tile => {
           const fid = tile.getAttribute('data-folder-id');
           tile.addEventListener('click', () => openFolderModal(fid));
           tile.addEventListener('dragover', e => { e.preventDefault(); tile.classList.add('drag-over'); });
@@ -1402,12 +1442,12 @@ installNativeBridge();
           tile.addEventListener('drop', e => {
             e.preventDefault();
             tile.classList.remove('drag-over');
-            const draggedAppId = e.dataTransfer.getData('text/plain');
+            const draggedAppId = e.dataTransfer?.getData('text/plain');
             if (draggedAppId) addAppToFolder(draggedAppId, fid);
           });
         });
 
-        grid.querySelectorAll('[data-lib-app]').forEach(tile => {
+        grid.querySelectorAll<HTMLElement>('[data-lib-app]').forEach(tile => {
           const appId = tile.getAttribute('data-lib-app');
           tile.addEventListener('click', () => {
             closeAllModals();
@@ -1418,7 +1458,7 @@ installNativeBridge();
             openAppContextMenu(e.clientX, e.clientY, appId);
           });
           tile.addEventListener('dragstart', e => {
-            e.dataTransfer.setData('text/plain', appId);
+            if (appId) e.dataTransfer?.setData('text/plain', appId);
           });
           tile.addEventListener('dragover', e => {
             e.preventDefault();
@@ -1428,7 +1468,7 @@ installNativeBridge();
           tile.addEventListener('drop', e => {
             e.preventDefault();
             tile.classList.remove('drag-over');
-            const sourceId = e.dataTransfer.getData('text/plain');
+            const sourceId = e.dataTransfer?.getData('text/plain');
             if (sourceId && sourceId !== appId) {
               createFolderFromApps(sourceId, appId);
             }
@@ -1438,7 +1478,8 @@ installNativeBridge();
         refreshIcons();
       }
 
-      function createFolderFromApps(idA, idB) {
+      function createFolderFromApps(idA: string|null, idB: string|null) {
+        if (!idA || !idB || idA === idB || !state.apps.some(a => a.id === idA) || !state.apps.some(a => a.id === idB)) return;
         // Remove from existing folders if any
         state.folders.forEach(f => { f.appIds = f.appIds.filter(id => id !== idA && id !== idB); });
         state.folders = state.folders.filter(f => f.appIds.length > 0);
@@ -1452,7 +1493,8 @@ installNativeBridge();
         showToast('Created folder from dragged apps');
       }
 
-      function addAppToFolder(appId, folderId) {
+      function addAppToFolder(appId: string|null, folderId: string|null) {
+        if (!appId || !state.apps.some(a => a.id === appId)) return;
         const folder = state.folders.find(f => f.id === folderId);
         if (!folder || folder.appIds.includes(appId)) return;
         state.folders.forEach(f => { f.appIds = f.appIds.filter(id => id !== appId); });
@@ -1462,14 +1504,14 @@ installNativeBridge();
         showToast(`Added to ${folder.name}`);
       }
 
-      function openFolderModal(folderId) {
+      function openFolderModal(folderId: string|null) {
         const folder = state.folders.find(f => f.id === folderId);
         if (!folder) return;
-        activeFolderId = folderId;
-        const nameInput = document.getElementById('folderNameInput');
+        activeFolderId = folder.id;
+        const nameInput = requiredId('folderNameInput', HTMLInputElement);
         nameInput.value = folder.name;
-        const grid = document.getElementById('folderGrid');
-        const apps = folder.appIds.map(id => state.apps.find(a => a.id === id)).filter(Boolean);
+        const grid = requiredId('folderGrid', HTMLElement);
+        const apps = folder.appIds.map(id => state.apps.find(a => a.id === id)).filter((value): value is NonNullable<typeof value> => value != null);
         grid.innerHTML = apps.map(app => `
           <div class="app-tile" data-f-app="${app.id}" tabindex="0" role="button">
             <div class="app-tile-icon" style="background:${app.color};">
@@ -1478,7 +1520,7 @@ installNativeBridge();
             <span class="app-tile-name">${escapeHtml(app.name)}</span>
           </div>
         `).join('');
-        grid.querySelectorAll('[data-f-app]').forEach(t => {
+        grid.querySelectorAll<HTMLElement>('[data-f-app]').forEach(t => {
           t.addEventListener('click', () => {
             closeAllModals();
             openApp(t.getAttribute('data-f-app'));
@@ -1491,7 +1533,7 @@ installNativeBridge();
       /* =========================================================
          9. CONTEXT MENU & UNIVERSAL SEARCH
          ========================================================= */
-      function openAppContextMenu(x, y, appId) {
+      function openAppContextMenu(x: number, y: number, appId: string|null) {
         const app = state.apps.find(a => a.id === appId);
         if (!app) return;
         contextMenu.innerHTML = `
@@ -1506,7 +1548,7 @@ installNativeBridge();
         contextMenu.style.top = Math.min(y, window.innerHeight - 230) + 'px';
         contextMenu.classList.add('open');
 
-        contextMenu.querySelectorAll('[data-ctx]').forEach(btn => {
+        contextMenu.querySelectorAll<HTMLElement>('[data-ctx]').forEach(btn => {
           btn.addEventListener('click', () => {
             const act = btn.getAttribute('data-ctx');
             contextMenu.classList.remove('open');
@@ -1528,9 +1570,9 @@ installNativeBridge();
         refreshIcons();
       }
 
-      function renderSearch(query) {
+      function renderSearch(query: string) {
         const q = (query || '').trim().toLowerCase();
-        const container = document.getElementById('searchResults');
+        const container = requiredId('searchResults', HTMLElement);
 
         const matchingApps = state.apps.filter(a => !q || a.name.toLowerCase().includes(q));
         const commands = [
@@ -1581,13 +1623,13 @@ installNativeBridge();
 
         container.innerHTML = html || `<div style="padding:24px;text-align:center;color:var(--text-muted);font-size:13px;">No results for "${escapeHtml(q)}"</div>`;
 
-        container.querySelectorAll('[data-s-app]').forEach(row => {
+        container.querySelectorAll<HTMLElement>('[data-s-app]').forEach(row => {
           row.addEventListener('click', () => {
             closeAllModals();
             openApp(row.getAttribute('data-s-app'));
           });
         });
-        container.querySelectorAll('[data-s-cmd]').forEach(row => {
+        container.querySelectorAll<HTMLElement>('[data-s-cmd]').forEach(row => {
           const cmd = commands.find(c => c.id === row.getAttribute('data-s-cmd'));
           row.addEventListener('click', () => {
             closeAllModals();
@@ -1613,7 +1655,7 @@ installNativeBridge();
       }
 
       function renderOverview() {
-        const grid = document.getElementById('overviewGrid');
+        const grid = requiredId('overviewGrid', HTMLElement);
         if (!windows.length) {
           grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:48px;color:var(--text-secondary);">No active windows open. Launch an app from the dock or library.</div>`;
           return;
@@ -1640,17 +1682,17 @@ installNativeBridge();
           `;
         }).join('');
 
-        grid.querySelectorAll('[data-ov-win]').forEach(card => {
+        grid.querySelectorAll<HTMLElement>('[data-ov-win]').forEach(card => {
           card.addEventListener('click', e => {
-            if (e.target.closest('[data-ov-close]')) return;
+            if ((e.target instanceof Element ? e.target : null)?.closest('[data-ov-close]')) return;
             const id = card.getAttribute('data-ov-win');
             const w = windows.find(x => x.id === id);
             if (w) { w.minimized = false; focusWindow(w.id); syncWindowDOM(w); }
-            document.getElementById('overviewOverlay').classList.remove('open');
+            requiredId('overviewOverlay', HTMLElement).classList.remove('open');
             updateStageMeta();
           });
         });
-        grid.querySelectorAll('[data-ov-close]').forEach(btn => {
+        grid.querySelectorAll<HTMLElement>('[data-ov-close]').forEach(btn => {
           btn.addEventListener('click', e => {
             e.stopPropagation();
             closeWindow(btn.getAttribute('data-ov-close'));
@@ -1663,13 +1705,13 @@ installNativeBridge();
       /* =========================================================
          10. MODALS, EVENTS & KEYBOARD SHORTCUTS
          ========================================================= */
-      function openModal(id) {
+      function openModal(id: string) {
         closeAllModals();
         const el = document.getElementById(id);
         if (!el) return;
         el.classList.add('open');
         if (id === 'searchOverlay') {
-          const inp = document.getElementById('searchInput');
+          const inp = requiredId('searchInput', HTMLInputElement);
           inp.value = '';
           renderSearch('');
           setTimeout(() => inp.focus(), 40);
@@ -1679,33 +1721,33 @@ installNativeBridge();
       }
 
       function closeAllModals() {
-        document.querySelectorAll('.overlay-backdrop.open').forEach(el => el.classList.remove('open'));
-        document.getElementById('settingsDrawer').classList.remove('open');
-        document.getElementById('overviewOverlay').classList.remove('open');
+        document.querySelectorAll<HTMLElement>('.overlay-backdrop.open').forEach(el => el.classList.remove('open'));
+        requiredId('settingsDrawer', HTMLElement).classList.remove('open');
+        requiredId('overviewOverlay', HTMLElement).classList.remove('open');
         contextMenu.classList.remove('open');
       }
 
-      function escapeHtml(str) {
+      function escapeHtml(str: unknown) {
         return String(str || '').replace(/[&<>"']/g, m => ({
           '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-        }[m]));
+        } as Record<string,string>)[m] ?? m);
       }
 
       // Wire top bar buttons
       
-      document.getElementById('saveLayoutBtn').addEventListener('click', saveCurrentLayoutToWorkspace);
-      document.getElementById('openSearchBtn').addEventListener('click', () => openModal('searchOverlay'));
-      document.getElementById('openLibraryBtn').addEventListener('click', () => openModal('libraryOverlay'));
-      document.getElementById('openSettingsBtn').addEventListener('click', () => {
-        const d = document.getElementById('settingsDrawer');
+      requiredId('saveLayoutBtn', HTMLButtonElement).addEventListener('click', saveCurrentLayoutToWorkspace);
+      requiredId('openSearchBtn', HTMLButtonElement).addEventListener('click', () => openModal('searchOverlay'));
+      requiredId('openLibraryBtn', HTMLButtonElement).addEventListener('click', () => openModal('libraryOverlay'));
+      requiredId('openSettingsBtn', HTMLButtonElement).addEventListener('click', () => {
+        const d = requiredId('settingsDrawer', HTMLElement);
         const wasOpen = d.classList.contains('open');
         closeAllModals();
         if (!wasOpen) d.classList.add('open');
       });
-      document.getElementById('closeSettingsBtn').addEventListener('click', () => document.getElementById('settingsDrawer').classList.remove('open'));
+      requiredId('closeSettingsBtn', HTMLButtonElement).addEventListener('click', () => requiredId('settingsDrawer', HTMLElement).classList.remove('open'));
 
-      document.getElementById('overviewBtn').addEventListener('click', () => {
-        const ov = document.getElementById('overviewOverlay');
+      requiredId('overviewBtn', HTMLButtonElement).addEventListener('click', () => {
+        const ov = requiredId('overviewOverlay', HTMLElement);
         if (ov.classList.contains('open')) {
           ov.classList.remove('open');
         } else {
@@ -1714,59 +1756,59 @@ installNativeBridge();
           ov.classList.add('open');
         }
       });
-      document.getElementById('closeOverviewBtn').addEventListener('click', () => document.getElementById('overviewOverlay').classList.remove('open'));
-      document.getElementById('tileAllBtn').addEventListener('click', () => {
-        document.getElementById('overviewOverlay').classList.remove('open');
+      requiredId('closeOverviewBtn', HTMLButtonElement).addEventListener('click', () => requiredId('overviewOverlay', HTMLElement).classList.remove('open'));
+      requiredId('tileAllBtn', HTMLButtonElement).addEventListener('click', () => {
+        requiredId('overviewOverlay', HTMLElement).classList.remove('open');
         autoTileWindows();
       });
-      document.getElementById('closeAllWinsBtn').addEventListener('click', () => {
+      requiredId('closeAllWinsBtn', HTMLButtonElement).addEventListener('click', () => {
         [...windows].forEach(w => closeWindow(w.id));
         renderOverview();
       });
 
       // Empty stage quick actions
-      document.getElementById('quickDemoLayoutBtn').addEventListener('click', () => switchWorkspace('ws-focus'));
-      document.getElementById('quickOpenLibBtn').addEventListener('click', () => openModal('libraryOverlay'));
-      document.getElementById('quickAddAppBtn').addEventListener('click', () => openModal('addAppOverlay'));
+      requiredId('quickDemoLayoutBtn', HTMLButtonElement).addEventListener('click', () => switchWorkspace('ws-focus'));
+      requiredId('quickOpenLibBtn', HTMLButtonElement).addEventListener('click', () => openModal('libraryOverlay'));
+      requiredId('quickAddAppBtn', HTMLButtonElement).addEventListener('click', () => openModal('addAppOverlay'));
 
       // Bubble & Edge toggles
-      document.getElementById('bubbleTrigger').addEventListener('click', () => dockShell.classList.toggle('expanded'));
-      document.getElementById('edgeHandle').addEventListener('click', () => dockShell.classList.toggle('expanded'));
+      requiredId('bubbleTrigger', HTMLButtonElement).addEventListener('click', () => dockShell.classList.toggle('expanded'));
+      requiredId('edgeHandle', HTMLButtonElement).addEventListener('click', () => dockShell.classList.toggle('expanded'));
 
       // Backdrop click closes modal
-      document.querySelectorAll('.overlay-backdrop').forEach(ov => {
+      document.querySelectorAll<HTMLElement>('.overlay-backdrop').forEach(ov => {
         ov.addEventListener('click', e => { if (e.target === ov) closeAllModals(); });
       });
       document.addEventListener('click', e => {
-        if (!e.target.closest('#contextMenu')) contextMenu.classList.remove('open');
-        if (!e.target.closest('#ratioMenu') && !e.target.closest('[data-action="ratio"]')) {
-          const rm = document.getElementById('ratioMenu');
+        if (!(e.target instanceof Element ? e.target : null)?.closest('#contextMenu')) contextMenu.classList.remove('open');
+        if (!(e.target instanceof Element ? e.target : null)?.closest('#ratioMenu') && !(e.target instanceof Element ? e.target : null)?.closest('[data-action="ratio"]')) {
+          const rm = requiredId('ratioMenu', HTMLElement);
           if (rm) rm.classList.remove('open');
         }
       });
 
       // Search & Library filter inputs
-      document.getElementById('searchInput').addEventListener('input', e => renderSearch(e.target.value));
-      document.getElementById('libSearchInput').addEventListener('input', renderLibrary);
-      document.getElementById('closeLibraryBtn').addEventListener('click', closeAllModals);
-      document.getElementById('libAddAppBtn').addEventListener('click', () => openModal('addAppOverlay'));
+      requiredId('searchInput', HTMLInputElement).addEventListener('input', e => renderSearch(requiredId('searchInput', HTMLInputElement).value));
+      requiredId('libSearchInput', HTMLInputElement).addEventListener('input', renderLibrary);
+      requiredId('closeLibraryBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
+      requiredId('libAddAppBtn', HTMLButtonElement).addEventListener('click', () => openModal('addAppOverlay'));
 
-      document.querySelectorAll('[data-lib-filter]').forEach(tab => {
+      document.querySelectorAll<HTMLElement>('[data-lib-filter]').forEach(tab => {
         tab.addEventListener('click', () => {
-          document.querySelectorAll('[data-lib-filter]').forEach(t => t.classList.remove('active'));
+          document.querySelectorAll<HTMLElement>('[data-lib-filter]').forEach(t => t.classList.remove('active'));
           tab.classList.add('active');
-          libFilter = tab.getAttribute('data-lib-filter');
+          libFilter = tab.getAttribute('data-lib-filter') || 'all';
           renderLibrary();
         });
       });
 
       // Folder modal controls
-      document.getElementById('closeFolderBtn').addEventListener('click', closeAllModals);
-      document.getElementById('folderNameInput').addEventListener('input', e => {
+      requiredId('closeFolderBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
+      requiredId('folderNameInput', HTMLInputElement).addEventListener('input', e => {
         const f = state.folders.find(x => x.id === activeFolderId);
-        if (f) { f.name = e.target.value || 'Folder'; saveState(); }
+        if (f) { f.name = requiredId('folderNameInput', HTMLInputElement).value || 'Folder'; saveState(); }
       });
-      document.getElementById('ungroupFolderBtn').addEventListener('click', () => {
+      requiredId('ungroupFolderBtn', HTMLButtonElement).addEventListener('click', () => {
         state.folders = state.folders.filter(f => f.id !== activeFolderId);
         saveState();
         closeAllModals();
@@ -1775,9 +1817,9 @@ installNativeBridge();
       });
 
       // Add App form + live Capability Detection preview
-      const appUrlInput = document.getElementById('appUrlInput');
-      const appTypeSelect = document.getElementById('appTypeSelect');
-      const capabilityPreview = document.getElementById('capabilityPreview');
+      const appUrlInput = requiredId('appUrlInput', HTMLInputElement);
+      const appTypeSelect = requiredId('appTypeSelect', HTMLSelectElement);
+      const capabilityPreview = requiredId('capabilityPreview', HTMLElement);
 
       function updateCapPreview() {
         const res = sanitizeAndInspectTarget(appUrlInput.value, appTypeSelect.value);
@@ -1789,16 +1831,16 @@ installNativeBridge();
       }
       appUrlInput.addEventListener('input', updateCapPreview);
       appTypeSelect.addEventListener('change', updateCapPreview);
-      document.getElementById('closeAddAppBtn').addEventListener('click', closeAllModals);
-      document.getElementById('cancelAddAppBtn').addEventListener('click', closeAllModals);
+      requiredId('closeAddAppBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
+      requiredId('cancelAddAppBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
 
-      document.getElementById('addAppForm').addEventListener('submit', e => {
+      requiredId('addAppForm', HTMLFormElement).addEventListener('submit', e => {
         e.preventDefault();
-        const name = document.getElementById('appNameInput').value.trim();
+        const name = requiredId('appNameInput', HTMLInputElement).value.trim();
         const type = appTypeSelect.value;
         const url = appUrlInput.value.trim();
-        const icon = document.getElementById('appIconSelect').value;
-        const color = document.getElementById('appColorSelect').value;
+        const icon = requiredId('appIconSelect', HTMLSelectElement).value;
+        const color = requiredId('appColorSelect', HTMLSelectElement).value;
 
         const check = sanitizeAndInspectTarget(url, type);
         if (!name || !check.valid) {
@@ -1823,16 +1865,18 @@ installNativeBridge();
         renderDock();
         closeAllModals();
         openApp(newApp.id);
-        document.getElementById('addAppForm').reset();
+        requiredId('addAppForm', HTMLFormElement).reset();
         showToast(`Added ${name} to workspace`);
       });
 
       // Personalization controls
-      document.querySelectorAll('[data-setting]').forEach(group => {
+      document.querySelectorAll<HTMLElement>('[data-setting]').forEach(group => {
         const key = group.getAttribute('data-setting');
-        group.querySelectorAll('[data-val]').forEach(btn => {
+        group.querySelectorAll<HTMLElement>('[data-val]').forEach(btn => {
           btn.addEventListener('click', () => {
-            state.settings[key] = btn.getAttribute('data-val');
+            const value = btn.getAttribute('data-val');
+            if (!settingKey(key) || value === null || !choices[key].includes(value)) return;
+            state.settings[key] = value;
             applySettings();
       syncPermissionsUI();
           });
@@ -1840,7 +1884,7 @@ installNativeBridge();
       });
 
       // Safe two-step Reset button (no window.confirm)
-      const resetBtn = document.getElementById('resetAllBtn');
+      const resetBtn = requiredId('resetAllBtn', HTMLButtonElement);
       resetBtn.addEventListener('click', () => {
         if (!resetConfirmPending) {
           resetConfirmPending = true;
@@ -1891,7 +1935,7 @@ installNativeBridge();
       // Live Clock
       function updateClock() {
         const now = new Date();
-        document.getElementById('clockPill').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        requiredId('clockPill', HTMLElement).textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       }
       updateClock();
       setInterval(updateClock, 15000);
@@ -1899,14 +1943,14 @@ installNativeBridge();
       /* =========================================================
          11. FLOATING RIGHT-SIDE EDGE MENU (REAL APP LAUNCHER)
          ========================================================= */
-      const rightEdgeHandle = document.getElementById('rightEdgeHandle');
-      const rightSideMenu = document.getElementById('rightSideMenu');
-      const rsmSearchInput = document.getElementById('rsmSearchInput');
-      const rsmAppList = document.getElementById('rsmAppList');
-      const rsmAppCount = document.getElementById('rsmAppCount');
+      const rightEdgeHandle = requiredId('rightEdgeHandle', HTMLButtonElement);
+      const rightSideMenu = requiredId('rightSideMenu', HTMLElement);
+      const rsmSearchInput = requiredId('rsmSearchInput', HTMLInputElement);
+      const rsmAppList = requiredId('rsmAppList', HTMLElement);
+      const rsmAppCount = requiredId('rsmAppCount', HTMLElement);
       let rsmFilter = 'all';
 
-      function toggleRightSideMenu(forceOpen) {
+      function toggleRightSideMenu(forceOpen?: boolean) {
         const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !rightSideMenu.classList.contains('open');
         rightSideMenu.classList.toggle('open', shouldOpen);
         rightEdgeHandle.classList.toggle('hidden-handle', shouldOpen);
@@ -1961,10 +2005,11 @@ installNativeBridge();
           `;
         }).join('') || `<div style="padding:24px;text-align:center;color:var(--text-muted);font-size:12.5px;">No matching apps found.</div>`;
 
-        rsmAppList.querySelectorAll('[data-rsm-launch]').forEach(row => {
+        rsmAppList.querySelectorAll<HTMLElement>('[data-rsm-launch]').forEach(row => {
           const id = row.getAttribute('data-rsm-launch');
+          if (!id) return;
           row.addEventListener('click', e => {
-            if (e.target.closest('[data-rsm-split]') || e.target.closest('[data-rsm-ext]')) return;
+            if ((e.target instanceof Element ? e.target : null)?.closest('[data-rsm-split]') || (e.target instanceof Element ? e.target : null)?.closest('[data-rsm-ext]')) return;
             if (rsmMultiMode) {
               if (rsmSelectedIds.has(id)) rsmSelectedIds.delete(id);
               else rsmSelectedIds.add(id);
@@ -1988,7 +2033,7 @@ installNativeBridge();
           });
         });
 
-        rsmAppList.querySelectorAll('[data-rsm-split]').forEach(btn => {
+        rsmAppList.querySelectorAll<HTMLElement>('[data-rsm-split]').forEach(btn => {
           btn.addEventListener('click', e => {
             e.stopPropagation();
             const id = btn.getAttribute('data-rsm-split');
@@ -2003,23 +2048,23 @@ installNativeBridge();
       }
 
       rightEdgeHandle.addEventListener('click', () => toggleRightSideMenu(true));
-      document.getElementById('closeRightSideMenuBtn').addEventListener('click', () => toggleRightSideMenu(false));
+      requiredId('closeRightSideMenuBtn', HTMLButtonElement).addEventListener('click', () => toggleRightSideMenu(false));
       rsmSearchInput.addEventListener('input', renderRightSideMenu);
-      document.getElementById('rsmAddAppBtn').addEventListener('click', () => {
+      requiredId('rsmAddAppBtn', HTMLButtonElement).addEventListener('click', () => {
         toggleRightSideMenu(false);
         openModal('addAppOverlay');
       });
-      document.querySelectorAll('[data-rsm-filter]').forEach(chip => {
+      document.querySelectorAll<HTMLElement>('[data-rsm-filter]').forEach(chip => {
         chip.addEventListener('click', () => {
-          document.querySelectorAll('[data-rsm-filter]').forEach(c => c.classList.remove('active'));
+          document.querySelectorAll<HTMLElement>('[data-rsm-filter]').forEach(c => c.classList.remove('active'));
           chip.classList.add('active');
-          rsmFilter = chip.getAttribute('data-rsm-filter');
+          rsmFilter = chip.getAttribute('data-rsm-filter') || 'all';
           renderRightSideMenu();
         });
       });
 
       // Swipe-from-right-edge touch gesture to reveal the Floating Side Menu over any active app
-      let touchStartX = null;
+      let touchStartX: number|null = null;
       document.addEventListener('touchstart', e => {
         if (e.touches.length === 1 && e.touches[0].clientX >= window.innerWidth - 34) {
           touchStartX = e.touches[0].clientX;
@@ -2037,7 +2082,7 @@ installNativeBridge();
 
       // Click outside side menu closes it cleanly
       document.addEventListener('pointerdown', e => {
-        if (rightSideMenu.classList.contains('open') && !e.target.closest('#rightSideMenu') && !e.target.closest('#rightEdgeHandle')) {
+        if (rightSideMenu.classList.contains('open') && !(e.target instanceof Element ? e.target : null)?.closest('#rightSideMenu') && !(e.target instanceof Element ? e.target : null)?.closest('#rightEdgeHandle')) {
           toggleRightSideMenu(false);
         }
       });
@@ -2055,7 +2100,7 @@ installNativeBridge();
       /* =========================================================
          12. SCREEN RATIO PRESETS, EXIT LAUNCHER & DEVICE APPS SYNC
          ========================================================= */
-      const ratioMenu = document.getElementById('ratioMenu');
+      const ratioMenu = requiredId('ratioMenu', HTMLElement);
       const RATIO_PRESETS = [
         { id: 'flip',   label: 'Flip Portrait ↔ Landscape', flip: true },
         { id: 'up50',   label: 'Top Half (50% Up)',     snap: 'top-half' },
@@ -2069,7 +2114,7 @@ installNativeBridge();
         { id: 'full',   label: 'Full Workspace (100%)', snap: 'top' }
       ];
 
-      function applyWindowRatio(winId, preset) {
+      function applyWindowRatio(winId: string|null, preset: (typeof RATIO_PRESETS)[number]) {
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         ratioMenu.classList.remove('open');
@@ -2083,8 +2128,8 @@ installNativeBridge();
         const clamped = clampWindowRect({
           x: win.x,
           y: win.y,
-          w: Math.min(preset.w, b.width),
-          h: Math.min(preset.h, b.height)
+          w: Math.min(preset.w ?? win.w, b.width),
+          h: Math.min(preset.h ?? win.h, b.height)
         });
         win.x = clamped.x;
         win.y = clamped.y;
@@ -2096,7 +2141,7 @@ installNativeBridge();
         showToast(`Window resized to ${preset.label} (${win.w}×${win.h})`);
       }
 
-      function openRatioMenu(anchorBtn, winId) {
+      function openRatioMenu(anchorBtn: Element, winId: string|null) {
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         const rect = anchorBtn.getBoundingClientRect();
@@ -2128,8 +2173,8 @@ installNativeBridge();
             <input id="ratioHeightSlider" class="ratio-range" type="range" min="25" max="100" step="5" value="${Math.min(100, Math.max(25, curPct))}" />
           </div>
         `;
-        const hSlider = ratioMenu.querySelector('#ratioHeightSlider');
-        const hVal = ratioMenu.querySelector('#ratioPctVal');
+        const hSlider = requiredQuery(ratioMenu, '#ratioHeightSlider', HTMLInputElement);
+        const hVal = requiredQuery(ratioMenu, '#ratioPctVal', HTMLElement);
         if (hSlider) {
           hSlider.addEventListener('input', e => {
             e.stopPropagation();
@@ -2147,20 +2192,21 @@ installNativeBridge();
         ratioMenu.style.top = Math.min(rect.bottom + 6, window.innerHeight - 250) + 'px';
         ratioMenu.classList.add('open');
 
-        ratioMenu.querySelectorAll('[data-ratio-id]').forEach(btn => {
+        ratioMenu.querySelectorAll<HTMLElement>('[data-ratio-id]').forEach(btn => {
           btn.addEventListener('click', e => {
             e.stopPropagation();
             const pr = RATIO_PRESETS.find(x => x.id === btn.getAttribute('data-ratio-id'));
             if (pr) applyWindowRatio(winId, pr);
           });
         });
-        ratioMenu.querySelectorAll('[data-align-pos]').forEach(btn => {
+        ratioMenu.querySelectorAll<HTMLElement>('[data-align-pos]').forEach(btn => {
           btn.addEventListener('click', e => {
             e.stopPropagation();
             const pos = btn.getAttribute('data-align-pos');
             const b = getSafeBounds();
-            const mapX = { l: b.left, c: Math.round(b.left + (b.width - win.w) / 2), r: b.right - win.w };
-            const mapY = { t: b.top,  m: Math.round(b.top + (b.height - win.h) / 2), b: b.bottom - win.h };
+            const mapX: Record<string,number> = { l: b.left, c: Math.round(b.left + (b.width - win.w) / 2), r: b.right - win.w };
+            const mapY: Record<string,number> = { t: b.top,  m: Math.round(b.top + (b.height - win.h) / 2), b: b.bottom - win.h };
+            if (!pos || !/^[tmb][lcr]$/.test(pos)) return;
             win.y = mapY[pos[0]];
             win.x = mapX[pos[1]];
             win.maximized = false;
@@ -2188,12 +2234,12 @@ installNativeBridge();
         windows = [];
         focusedWindowId = null;
         updateStageMeta();
-        document.getElementById('exitScreen').classList.add('open');
+        requiredId('exitScreen', HTMLElement).classList.add('open');
         refreshIcons();
       }
 
       function relaunchVelaLauncher() {
-        document.getElementById('exitScreen').classList.remove('open');
+        requiredId('exitScreen', HTMLElement).classList.remove('open');
         const ws = state.workspaces.find(w => w.id === state.activeWorkspaceId) || state.workspaces[0];
         if (ws && ws.layout && ws.layout.length) {
           ws.layout.forEach(item => openApp(item.appId, { x: item.x, y: item.y, w: item.w, h: item.h }));
@@ -2202,12 +2248,12 @@ installNativeBridge();
         showToast('Orbit resumed');
       }
 
-      document.getElementById('exitLauncherBtn').addEventListener('click', exitVelaLauncher);
-      document.getElementById('rsmExitBtn').addEventListener('click', exitVelaLauncher);
-      document.getElementById('relaunchVelaBtn').addEventListener('click', relaunchVelaLauncher);
+      requiredId('exitLauncherBtn', HTMLButtonElement).addEventListener('click', exitVelaLauncher);
+      requiredId('rsmExitBtn', HTMLButtonElement).addEventListener('click', exitVelaLauncher);
+      requiredId('relaunchVelaBtn', HTMLButtonElement).addEventListener('click', relaunchVelaLauncher);
 
-      // Real Downloaded Device Apps Catalog & Picker
-      const DEVICE_APP_CATALOG = [
+      // Suggested web shortcuts; native installed apps are handled only by the OS bridge.
+      const WEB_SHORTCUT_CATALOG = [
         { name: 'Instagram',  url: 'https://www.instagram.com',  icon: 'camera',         color: '#e1306c' },
         { name: 'TikTok',     url: 'https://www.tiktok.com',     icon: 'video',          color: '#111827' },
         { name: 'Messenger',  url: 'https://www.messenger.com',  icon: 'message-square', color: '#0084ff' },
@@ -2221,19 +2267,19 @@ installNativeBridge();
         { name: 'Netflix',    url: 'https://www.netflix.com',    icon: 'film',           color: '#e50914' },
         { name: 'Zoom',       url: 'https://zoom.us',            icon: 'video',          color: '#2d8cff' }
       ];
-      let selectedDeviceApps = new Set();
+      let selectedDeviceApps = new Set<number>();
 
       function openDeviceAppsModal() {
         toggleRightSideMenu(false);
-        selectedDeviceApps = new Set();
+        selectedDeviceApps = new Set<number>();
         renderDeviceAppsPicker();
         openModal('deviceAppsOverlay');
       }
 
       function renderDeviceAppsPicker() {
-        const picker = document.getElementById('deviceAppsPicker');
+        const picker = requiredId('deviceAppsPicker', HTMLElement);
         const existingNames = new Set(state.apps.map(a => a.name.toLowerCase()));
-        picker.innerHTML = DEVICE_APP_CATALOG.map((app, idx) => {
+        picker.innerHTML = WEB_SHORTCUT_CATALOG.map((app, idx) => {
           const already = existingNames.has(app.name.toLowerCase());
           const sel = selectedDeviceApps.has(idx);
           return `
@@ -2247,7 +2293,7 @@ installNativeBridge();
           `;
         }).join('');
 
-        picker.querySelectorAll('[data-dev-idx]').forEach(btn => {
+        picker.querySelectorAll<HTMLElement>('[data-dev-idx]').forEach(btn => {
           btn.addEventListener('click', () => {
             const idx = Number(btn.getAttribute('data-dev-idx'));
             if (selectedDeviceApps.has(idx)) selectedDeviceApps.delete(idx);
@@ -2258,21 +2304,21 @@ installNativeBridge();
         refreshIcons();
       }
 
-      document.getElementById('rsmSyncDeviceBtn').addEventListener('click', openDeviceAppsModal);
-      document.getElementById('closeDeviceAppsBtn').addEventListener('click', closeAllModals);
-      document.getElementById('selectAllDeviceAppsBtn').addEventListener('click', () => {
+      requiredId('rsmSyncDeviceBtn', HTMLButtonElement).addEventListener('click', openDeviceAppsModal);
+      requiredId('closeDeviceAppsBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
+      requiredId('selectAllDeviceAppsBtn', HTMLButtonElement).addEventListener('click', () => {
         const existingNames = new Set(state.apps.map(a => a.name.toLowerCase()));
-        DEVICE_APP_CATALOG.forEach((a, idx) => {
+        WEB_SHORTCUT_CATALOG.forEach((a, idx) => {
           if (!existingNames.has(a.name.toLowerCase())) selectedDeviceApps.add(idx);
         });
         renderDeviceAppsPicker();
       });
-      document.getElementById('confirmDeviceAppsBtn').addEventListener('click', () => {
+      requiredId('confirmDeviceAppsBtn', HTMLButtonElement).addEventListener('click', () => {
         let added = 0;
         selectedDeviceApps.forEach(idx => {
-          const item = DEVICE_APP_CATALOG[idx];
+          const item = WEB_SHORTCUT_CATALOG[idx];
           if (!item) return;
-          if (!state.apps.some(a => a.name.toLowerCase() === item.name.toLowerCase())) {
+          if (state.apps.length < 300 && !state.apps.some(a => a.name.toLowerCase() === item.name.toLowerCase())) {
             state.apps.push({
               id: 'app-dev-' + Date.now() + '-' + idx,
               name: item.name,
@@ -2295,8 +2341,9 @@ installNativeBridge();
         showToast(added ? `Added ${added} shortcut(s) to side menu` : 'Select at least one app to add');
       });
 
-      document.getElementById('importDeviceJsonInput').addEventListener('change', e => {
-        const file = e.target.files && e.target.files[0];
+      requiredId('importDeviceJsonInput', HTMLInputElement).addEventListener('change', e => {
+        const input = requiredId('importDeviceJsonInput', HTMLInputElement);
+        const file = input.files?.[0];
         if (!file) return;
         if (file.size > 256000) { showToast('Import exceeds 256 KB'); return; }
         const reader = new FileReader();
@@ -2308,7 +2355,8 @@ installNativeBridge();
             parsed.slice(0,300).forEach((entry, idx) => {
               if (!entry || typeof entry !== 'object') return;
               const name = String(entry.label || entry.name || '').trim();
-              const url = String(entry.url || (entry.packageName ? `https://play.google.com/store/apps/details?id=${encodeURIComponent(entry.packageName)}` : '')).trim();
+              const url = typeof entry.url === 'string' ? entry.url.trim() : '';
+              if (!url || state.apps.length >= 300) return;
               const check = sanitizeAndInspectTarget(url, 'deeplink');
               if (name && check.valid && !state.apps.some(a => a.name.toLowerCase() === name.toLowerCase())) {
                 state.apps.push({
@@ -2329,24 +2377,24 @@ installNativeBridge();
             closeAllModals();
             renderRightSideMenu();
             toggleRightSideMenu(true);
-            showToast(`Imported ${count} app(s) from JSON`);
+            showToast(`Imported ${count} web shortcut(s) from JSON`);
           } catch {
-            showToast('Invalid JSON file. Provide an array of {name, url} or {label, packageName}.');
+            showToast('Invalid JSON file. Provide an array of web shortcuts with {name, url}.');
           }
         };
         reader.readAsText(file);
-        e.target.value = '';
+        input.value = '';
       });
 
       /* =========================================================
          13. MULTI-APP BATCH LAUNCH & DRAGGABLE 50/50 SPLIT ENGINE
          ========================================================= */
       let rsmMultiMode = false;
-      let rsmSelectedIds = new Set();
-      let activeSplitSession = null; // { mode: 'vertical'|'horizontal', winIds: [idA, idB], ratio: 0.5 }
+      let rsmSelectedIds = new Set<string>();
+      let activeSplitSession: SplitSession|null = null; // { mode: 'vertical'|'horizontal', winIds: [idA, idB], ratio: 0.5 }
       function clearSplitSession() {
         activeSplitSession = null;
-        document.querySelectorAll('.floating-window.split-pane').forEach(el => el.classList.remove('split-pane'));
+        document.querySelectorAll<HTMLElement>('.floating-window.split-pane').forEach(el => el.classList.remove('split-pane'));
         syncSplitModeButtons();
       }
 
@@ -2395,8 +2443,8 @@ installNativeBridge();
 
 
       function syncSplitModeButtons() {
-        const vBtn = document.getElementById('splitVerticalBtn');
-        const hBtn = document.getElementById('splitHorizontalBtn');
+        const vBtn = requiredId('splitVerticalBtn', HTMLButtonElement);
+        const hBtn = requiredId('splitHorizontalBtn', HTMLButtonElement);
         if (vBtn) vBtn.classList.toggle('active', !!(activeSplitSession && activeSplitSession.mode === 'vertical'));
         if (hBtn) hBtn.classList.toggle('active', !!(activeSplitSession && activeSplitSession.mode === 'horizontal'));
       }
@@ -2442,14 +2490,14 @@ installNativeBridge();
         showToast(`Stacked ${openWins.length} apps vertically`);
       }
 
-      function launchMultipleApps(appIds, layoutMode) {
+      function launchMultipleApps(appIds: Iterable<string>, layoutMode: string) {
         const ids = [...appIds];
         if (!ids.length) {
           showToast('Select apps first to launch together');
           return;
         }
         clearSplitSession();
-        const launchedWinIds = [];
+        const launchedWinIds: string[] = [];
         ids.forEach(appId => {
           openApp(appId);
           const w = windows.find(x => x.appId === appId);
@@ -2464,7 +2512,7 @@ installNativeBridge();
 
         if (layoutMode === 'vertical') {
           if (launchedWinIds.length === 2) {
-            activeSplitSession = { mode: 'vertical', winIds: launchedWinIds, ratio: 0.5 };
+            activeSplitSession = { mode: 'vertical', winIds: [launchedWinIds[0], launchedWinIds[1]], ratio: 0.5 };
             applySplitSession();
           } else {
             const rowH = Math.max(180, Math.floor((b.height - gap * (launchedWinIds.length - 1)) / launchedWinIds.length));
@@ -2479,7 +2527,7 @@ installNativeBridge();
           }
         } else if (layoutMode === 'horizontal') {
           if (launchedWinIds.length === 2) {
-            activeSplitSession = { mode: 'horizontal', winIds: launchedWinIds, ratio: 0.5 };
+            activeSplitSession = { mode: 'horizontal', winIds: [launchedWinIds[0], launchedWinIds[1]], ratio: 0.5 };
             applySplitSession();
           } else {
             const colW = Math.max(240, Math.floor((b.width - gap * (launchedWinIds.length - 1)) / launchedWinIds.length));
@@ -2518,9 +2566,9 @@ installNativeBridge();
       }
 
       function updateMultiBarUI() {
-        const bar = document.getElementById('rsmMultiBar');
-        const btn = document.getElementById('rsmMultiModeBtn');
-        const countEl = document.getElementById('rsmMultiCount');
+        const bar = requiredId('rsmMultiBar', HTMLElement);
+        const btn = requiredId('rsmMultiModeBtn', HTMLButtonElement);
+        const countEl = requiredId('rsmMultiCount', HTMLElement);
         btn.classList.toggle('active', rsmMultiMode);
         bar.classList.toggle('visible', rsmMultiMode || rsmSelectedIds.size > 0);
         countEl.textContent = `${rsmSelectedIds.size} selected`;
@@ -2565,22 +2613,22 @@ installNativeBridge();
         showToast(`Side-by-side (${openWins.length} apps)`);
       }
 
-      document.getElementById('splitVerticalBtn').addEventListener('click', arrangeOpenWindowsVertical50);
-      document.getElementById('splitHorizontalBtn').addEventListener('click', arrangeOpenWindowsSideBySide);
-      document.getElementById('rsmMultiModeBtn').addEventListener('click', () => {
+      requiredId('splitVerticalBtn', HTMLButtonElement).addEventListener('click', arrangeOpenWindowsVertical50);
+      requiredId('splitHorizontalBtn', HTMLButtonElement).addEventListener('click', arrangeOpenWindowsSideBySide);
+      requiredId('rsmMultiModeBtn', HTMLButtonElement).addEventListener('click', () => {
         rsmMultiMode = !rsmMultiMode;
         if (!rsmMultiMode) rsmSelectedIds.clear();
         updateMultiBarUI();
         renderRightSideMenu();
       });
-      document.getElementById('rsmClearMultiBtn').addEventListener('click', () => {
+      requiredId('rsmClearMultiBtn', HTMLButtonElement).addEventListener('click', () => {
         rsmSelectedIds.clear();
         updateMultiBarUI();
         renderRightSideMenu();
       });
-      document.getElementById('launchMultiVerticalBtn').addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'vertical'));
-      document.getElementById('launchMultiHorizBtn').addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'horizontal'));
-      document.getElementById('launchMultiGridBtn').addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'grid'));
+      requiredId('launchMultiVerticalBtn', HTMLButtonElement).addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'vertical'));
+      requiredId('launchMultiHorizBtn', HTMLButtonElement).addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'horizontal'));
+      requiredId('launchMultiGridBtn', HTMLButtonElement).addEventListener('click', () => launchMultipleApps(rsmSelectedIds, 'grid'));
 
       // Re-apply split layout cleanly on viewport resize
       window.addEventListener('resize', () => {
@@ -2590,7 +2638,8 @@ installNativeBridge();
       /* =========================================================
          14. PORTRAIT ↔ LANDSCAPE ORIENTATION SWITCHING
          ========================================================= */
-      function toggleWindowOrientation(winId) {
+      function toggleWindowOrientation(winId: string|null) {
+        if (winId === null) return;
         const win = windows.find(w => w.id === winId);
         if (!win) return;
         const b = getSafeBounds();
@@ -2650,7 +2699,7 @@ installNativeBridge();
         }
       }
 
-      document.getElementById('flipOrientationBtn').addEventListener('click', flipActiveOrientation);
+      requiredId('flipOrientationBtn', HTMLButtonElement).addEventListener('click', flipActiveOrientation);
       document.addEventListener('keydown', e => {
         if (e.altKey && e.key.toLowerCase() === 'r') {
           e.preventDefault();
@@ -2663,12 +2712,12 @@ installNativeBridge();
          ========================================================= */
       function syncPermissionsUI() {
         const perm = state.permissions || { overlayOverride: true, appAccessGranted: true };
-        const overlayBtn = document.getElementById('toggleOverlayPermBtn');
-        const appsBtn = document.getElementById('toggleAppsPermBtn');
-        const overlayCard = document.getElementById('permOverlayCard');
-        const appsCard = document.getElementById('permAppsCard');
-        const banner = document.getElementById('permStatusBanner');
-        const statusDot = document.getElementById('orbitStatusDot');
+        const overlayBtn = requiredId('toggleOverlayPermBtn', HTMLButtonElement);
+        const appsBtn = requiredId('toggleAppsPermBtn', HTMLButtonElement);
+        const overlayCard = requiredId('permOverlayCard', HTMLElement);
+        const appsCard = requiredId('permAppsCard', HTMLElement);
+        const banner = requiredId('permStatusBanner', HTMLElement);
+        const statusDot = requiredId('orbitStatusDot', HTMLElement);
 
         if (overlayBtn) {
           overlayBtn.classList.toggle('on', !!perm.overlayOverride);
@@ -2734,30 +2783,30 @@ installNativeBridge();
         return false;
       }
 
-      document.getElementById('openPermissionsBtn').addEventListener('click', () => {
+      requiredId('openPermissionsBtn', HTMLButtonElement).addEventListener('click', () => {
         syncPermissionsUI();
         openModal('permissionsOverlay');
       });
-      document.getElementById('brandBtn').addEventListener('click', () => {
+      requiredId('brandBtn', HTMLButtonElement).addEventListener('click', () => {
         syncPermissionsUI();
         openModal('permissionsOverlay');
       });
-      document.getElementById('closePermissionsBtn').addEventListener('click', closeAllModals);
+      requiredId('closePermissionsBtn', HTMLButtonElement).addEventListener('click', closeAllModals);
 
-      document.getElementById('toggleOverlayPermBtn').addEventListener('click', () => {
+      requiredId('toggleOverlayPermBtn', HTMLButtonElement).addEventListener('click', () => {
         state.permissions.overlayOverride = !state.permissions.overlayOverride;
         syncPermissionsUI();
         showToast(state.permissions.overlayOverride ? 'Side menu enabled' : 'Side menu disabled');
       });
 
-      document.getElementById('toggleAppsPermBtn').addEventListener('click', () => {
+      requiredId('toggleAppsPermBtn', HTMLButtonElement).addEventListener('click', () => {
         state.permissions.appAccessGranted = !state.permissions.appAccessGranted;
         syncPermissionsUI();
         renderRightSideMenu();
         showToast(state.permissions.appAccessGranted ? 'Shortcut catalog enabled' : 'Shortcut catalog disabled');
       });
 
-      document.getElementById('grantAllPermsBtn').addEventListener('click', () => {
+      requiredId('grantAllPermsBtn', HTMLButtonElement).addEventListener('click', () => {
         state.permissions.overlayOverride = true;
         state.permissions.appAccessGranted = true;
         state.permissions.setupSeen = true;

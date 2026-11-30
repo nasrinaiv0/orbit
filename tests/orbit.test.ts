@@ -1,5 +1,4 @@
-// @ts-nocheck
-// Node built-in test runner; runtime assertions are the verification boundary.
+// Strict TypeScript tests using Node’s built-in runtime test runner.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -58,6 +57,7 @@ test('Window Engine: computes exact split-screen and auto-tile rectangles', () =
   const bounds = getSafeBounds({ width: 1200, height: 800 }, 'bottom');
   const left = computeSnappedRect('left', bounds, 12);
   const right = computeSnappedRect('right', bounds, 12);
+  assert.ok(left && right);
   assert.equal(left.w + right.w + 12 <= bounds.width, true);
   assert.equal(right.x, left.x + left.w + 12);
 
