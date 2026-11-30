@@ -32,6 +32,9 @@ with server() as url, sync_playwright() as playwright:
             expect(page.locator('#nativeQuickAppsBtn')).to_be_hidden()
             expect(page.locator('#nativeSideAppsBtn')).to_be_hidden()
             page.screenshot(path=str(ARTIFACTS / f'{label}-workspace.png'), animations='disabled')
+            if label == 'phone':
+                search_box = page.locator('#openSearchBtn').bounding_box()
+                assert search_box and search_box['x'] >= 0 and search_box['x'] + search_box['width'] <= width, 'Primary search clipped on mobile'
             page.locator('#openSearchBtn').click()
             expect(page.locator('#searchInput')).to_be_visible()
             page.locator('#searchInput').fill('Notes')

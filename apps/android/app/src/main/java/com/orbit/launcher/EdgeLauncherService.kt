@@ -76,7 +76,7 @@ class EdgeLauncherService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Orbit floating edge", NotificationManager.IMPORTANCE_LOW))
             val stop = PendingIntent.getService(this, 1, Intent(this, EdgeLauncherService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.orbit_icon).setContentTitle("Orbit floating edge active")
                 .setContentText("Open pinned apps or stop the launcher").setContentIntent(open).setOngoing(true)
                 .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop).build()).build()
@@ -116,6 +116,7 @@ class EdgeLauncherService : Service() {
         val slop = ViewConfiguration.get(this).scaledTouchSlop
         var down = 0f; var initial = 0; var moved = false; var activePointer = MotionEvent.INVALID_POINTER_ID
         var scheduled = false
+        var dragLimit = 0
         val update = Runnable {
             scheduled = false
             if (handle === button && layout.y != offset) {
@@ -127,12 +128,12 @@ class EdgeLauncherService : Service() {
         fun schedule() { if (!scheduled) { scheduled = true; button.postOnAnimation(update) } }
         button.setOnTouchListener { view, event ->
             when(event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { activePointer = event.getPointerId(0); down = event.rawY; initial = offset; moved = false; true }
+                MotionEvent.ACTION_DOWN -> { activePointer = event.getPointerId(0); down = event.rawY; initial = offset; moved = false; dragLimit = ((bounds().second - dp(160)) / 2).coerceAtLeast(0); true }
                 MotionEvent.ACTION_MOVE -> {
                     if (event.pointerCount == 1 && event.getPointerId(0) == activePointer) {
                         val delta = event.rawY - down
                         if (abs(delta) > slop) moved = true
-                        if (moved) { offset = clamp(initial + delta.toInt()); schedule() }
+                        if (moved) { offset = (initial + delta.toInt()).coerceIn(-dragLimit, dragLimit); schedule() }
                     }; true
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> { moved = true; activePointer = MotionEvent.INVALID_POINTER_ID; offset = clamp(initial); flush(); true }

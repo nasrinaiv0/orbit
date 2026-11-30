@@ -40,7 +40,8 @@ internal class InstalledAppCatalog(private val activity: Activity) {
         list.emptyView = empty
         fun resizeList(count: Int) {
             val maxHeight = minOf(dp(320), (activity.resources.displayMetrics.heightPixels / 2).coerceAtLeast(dp(64)))
-            val target = minOf(maxHeight, dp(64) * count.coerceIn(1, 5) + dp(8))
+            val rowHeight = (dp(64) * activity.resources.configuration.fontScale.coerceAtLeast(1f)).toInt()
+            val target = minOf(maxHeight, rowHeight * count.coerceIn(1, 5) + dp(8))
             if (list.layoutParams.height != target) { list.layoutParams.height = target; list.requestLayout() }
         }
         val adapter = object : BaseAdapter() {
@@ -63,9 +64,9 @@ internal class InstalledAppCatalog(private val activity: Activity) {
                     val icon = ImageView(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
                     addView(icon, LinearLayout.LayoutParams(dp(40),dp(40)))
                     val label = TextView(activity).apply {
-                        textSize = 15f; maxLines = 2; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10),0,dp(6),0)
+                        textSize = 15f; maxLines = 3; minimumHeight = dp(54); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10),dp(4),dp(6),dp(4))
                     }
-                    addView(label, LinearLayout.LayoutParams(0,dp(54),1f))
+                    addView(label, LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f))
                     val pin = Button(activity).apply { isAllCaps = false; textSize = 13f; minWidth = dp(68) }
                     addView(pin, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
                     tag = RowViews(icon, label, pin)

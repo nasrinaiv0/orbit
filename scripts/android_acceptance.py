@@ -46,6 +46,8 @@ def find(predicate, attempts=12):
             for node in tree.iter('node'):
                 if predicate(node.attrib): return node.attrib
         time.sleep(2)
+    if tree is not None:
+        (ARTIFACTS/'failure-ui.xml').write_bytes(ET.tostring(tree, encoding='utf-8'))
     raise AssertionError('Expected real device UI element missing after bounded retries')
 
 adb('install', '-r', str(ROOT / 'apps/android/app/build/outputs/apk/debug/app-debug.apk'))
@@ -73,7 +75,26 @@ def tap(predicate):
 def name(value):
     return lambda attr: any(attr.get(key, '').strip().casefold() == value.casefold() for key in ('text', 'content-desc'))
 
+def resumed_package(package):
+    activities = adb('shell','dumpsys','activity','activities').decode(errors='replace')
+    return any(f'{package}/' in line for line in activities.splitlines()
+               if 'topResumedActivity' in line or 'mResumedActivity' in line)
+
+def return_to_workspace(from_permission=False):
+    # Settings may be above Orbit in the very same task. A normal launcher
+    # start can merely bring that task forward without resuming MainActivity.
+    if from_permission:
+        assert resumed_package('com.android.settings'), 'Expected Android overlay permission activity'
+        adb('shell','input','keyevent','KEYCODE_BACK')
+    for _ in range(3):
+        if resumed_package('com.orbit.launcher'): break
+        adb('shell','am','start','-W','-f','0x14000000','-n','com.orbit.launcher/.MainActivity')
+        time.sleep(2)
+    assert resumed_package('com.orbit.launcher'), 'Orbit did not resume after native handoff'
+    find(name('Installed apps'))
+
 def open_catalog():
+    assert resumed_package('com.orbit.launcher'), 'Catalog requires Orbit in foreground'
     tap(name('Installed apps'))
     find(name('Search installed apps'))
     # Search by package identity, independent of translated app names.
@@ -120,15 +141,16 @@ def wait_for(predicate, description):
         if predicate(): return
         time.sleep(1)
     raise AssertionError(description)
-adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
+return_to_workspace()
 open_catalog()
 adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','ignore')
 tap(name('Floating edge'))
 tap(name('Enable floating edge'))
-time.sleep(2)
-assert not window_present('OrbitEdgeHandle'), 'Overlay appeared without consent'
-# Return to the workspace before a second explicit enable. Grant only on test emulator.
-adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
+wait_for(lambda: resumed_package('com.android.settings'), 'System overlay permission screen not opened')
+assert not window_present('OrbitEdgeHandle') and not window_present('OrbitEdgePanel'), 'Overlay appeared without consent'
+(ARTIFACTS/'overlay-permission-denied.png').write_bytes(adb('exec-out','screencap','-p'))
+# Explicitly leave Settings and verify Orbit resumed before granting test consent.
+return_to_workspace(from_permission=True)
 adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','allow')
 snapshot_metrics('before-edge')
 adb('shell','pm','grant','com.orbit.launcher','android.permission.POST_NOTIFICATIONS')
@@ -139,6 +161,9 @@ wait_for(lambda: window_present('OrbitEdgeHandle'), 'User-enabled edge handle mi
 adb('shell','input','keyevent','KEYCODE_HOME')
 wait_for(lambda: window_present('OrbitEdgeHandle'), 'Edge handle not visible after Home')
 (ARTIFACTS/'edge-handle-over-home.png').write_bytes(adb('exec-out','screencap','-p'))
+# Reset only graphics statistics, not device state or global battery counters.
+adb('shell','dumpsys','gfxinfo','com.orbit.launcher','reset')
+snapshot_metrics('edge-drag-baseline')
 # Use actual WindowManager bounds, not guessed coordinates. Verify drag changes the real handle position.
 wait_for(lambda: window_frame('OrbitEdgeHandle') is not None, 'Handle has no measurable frame')
 start_frame = window_frame('OrbitEdgeHandle')
@@ -165,7 +190,7 @@ wait_for(lambda: any('com.android.settings/' in line for line in adb('shell','du
 adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','ignore')
 wait_for(lambda: not window_present('OrbitEdgeHandle') and not window_present('OrbitEdgePanel'), 'Revoked overlay remains visible')
 print('Overlay consent, pinned real app launch and revocation passed')
-adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
+return_to_workspace()
 open_catalog()
 tap(lambda a: a.get('content-desc','').startswith('Remove ') and '(com.android.settings)' in a.get('content-desc',''))
 find(lambda a: a.get('content-desc','').startswith('Pin ') and '(com.android.settings)' in a.get('content-desc',''))
