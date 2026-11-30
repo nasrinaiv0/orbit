@@ -26,3 +26,20 @@ test('Pointer release flushes the latest sample; cancellation discards it', () =
   queue.push(3); queue.discard(); frame(); assert.equal(values.length,1); assert.equal(callbacks.size,0);
   queue.push(4); frame(); assert.equal(values[1],4);
 });
+test('Sustained gesture burst has bounded callback count and no idle work', () => {
+  const {queue, callbacks, values, frame} = setup();
+  const frames = 1000, samplesPerFrame = 200;
+  const start = performance.now();
+  for (let i=0; i<frames; i++) {
+    for (let j=0; j<samplesPerFrame; j++) queue.push(i*samplesPerFrame+j);
+    assert.equal(callbacks.size,1);
+    frame();
+  }
+  const durationMs = performance.now() - start;
+  assert.equal(values.length,frames);
+  assert.equal(values.at(-1),frames*samplesPerFrame-1);
+  assert.equal(callbacks.size,0);
+  for (let i=0;i<100;i++) frame();
+  assert.equal(values.length,frames);
+  console.log(JSON.stringify({benchmark:'synthetic scheduler CPU work, not actual display FPS',samples:frames*samplesPerFrame,appliedUpdates:values.length,idleCallbacks:callbacks.size,durationMs}));
+});

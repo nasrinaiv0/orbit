@@ -5,6 +5,8 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from functools import partial
 from threading import Thread
 import os
+import json
+import time
 from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = ROOT / 'artifacts/browser'
@@ -50,9 +52,26 @@ with server() as url, sync_playwright() as playwright:
                 box = header.bounding_box()
                 before = notes.bounding_box()
                 assert box and before
+                cdp = context.new_cdp_session(page)
+                cdp.send('Performance.enable')
+                def metrics(): return {entry['name']: entry['value'] for entry in cdp.send('Performance.getMetrics')['metrics']}
+                baseline = metrics()
+                started = time.perf_counter()
                 page.mouse.move(box['x']+30,box['y']+12)
                 page.mouse.down(); page.mouse.move(box['x']+90,box['y']+62,steps=15); page.mouse.up()
                 after = notes.bounding_box()
+                end = metrics()
+                (ARTIFACTS / 'desktop-gesture-metrics.json').write_text(json.dumps({
+                    'method': 'Chromium CDP Performance.getMetrics over actual 15-step pointer drag; not display FPS',
+                    'elapsed_ms': (time.perf_counter() - started) * 1000,
+                    'input_steps': 15,
+                    'layout_count_delta': end['LayoutCount'] - baseline['LayoutCount'],
+                    'task_duration_ms_delta': (end['TaskDuration'] - baseline['TaskDuration']) * 1000,
+                    'js_heap_used_bytes_before': baseline['JSHeapUsedSize'],
+                    'js_heap_used_bytes_after': end['JSHeapUsedSize'],
+                    'viewport': [width, height]
+                }, indent=2) + '\n')
+                cdp.detach()
                 assert after and (abs(after['x']-before['x'])>10 or abs(after['y']-before['y'])>10), 'Drag failed to move real window'
                 page.screenshot(path=str(ARTIFACTS / 'desktop-drag.png'), animations='disabled')
             assert not errors, errors

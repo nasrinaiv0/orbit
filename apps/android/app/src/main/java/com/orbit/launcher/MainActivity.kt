@@ -102,7 +102,10 @@ class MainActivity : Activity() {
                     .onFailure { Toast.makeText(this, "Floating edge unavailable", Toast.LENGTH_SHORT).show() }
             }
         }
-        dialog.show()
+        dialog.show().apply {
+            getButton(AlertDialog.BUTTON_POSITIVE).apply { isAllCaps = false; contentDescription = if (running) "Stop floating edge" else "Enable floating edge" }
+            getButton(AlertDialog.BUTTON_NEGATIVE).isAllCaps = false
+        }
     }
     private fun pickInstalledApps() { catalog.show() }
     override fun onDestroy() { catalog.close(); workspace.stopLoading(); workspace.destroy(); super.onDestroy() }

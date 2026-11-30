@@ -26,6 +26,7 @@ internal class InstalledAppCatalog(private val activity: Activity) {
         if (store.launch(entry)) close()
         else Toast.makeText(activity, "App unavailable or launch blocked", Toast.LENGTH_SHORT).show()
     }
+    private data class RowViews(val icon: ImageView, val label: TextView, val pin: Button)
     fun show() {
         if (dialog?.isShowing == true || activity.isFinishing || activity.isDestroyed) return
         val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20),dp(4),dp(20),dp(8)) }
@@ -37,6 +38,11 @@ internal class InstalledAppCatalog(private val activity: Activity) {
         container.addView(empty)
         container.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)))
         list.emptyView = empty
+        fun resizeList(count: Int) {
+            val maxHeight = minOf(dp(320), (activity.resources.displayMetrics.heightPixels / 2).coerceAtLeast(dp(64)))
+            val target = minOf(maxHeight, dp(64) * count.coerceIn(1, 5) + dp(8))
+            if (list.layoutParams.height != target) { list.layoutParams.height = target; list.requestLayout() }
+        }
         val adapter = object : BaseAdapter() {
             private var source = store.entries()
             private var rows = source
@@ -44,7 +50,7 @@ internal class InstalledAppCatalog(private val activity: Activity) {
             fun update(query: String, reload: Boolean = false) {
                 if (reload) { source = store.entries(); saved = store.pinned() }
                 rows = source.filter { it.label.contains(query, true) || it.component.packageName.contains(query, true) }
-                notifyDataSetChanged()
+                notifyDataSetChanged(); resizeList(rows.size)
             }
             override fun getCount() = rows.size
             override fun getItem(position: Int) = rows[position]
@@ -52,34 +58,38 @@ internal class InstalledAppCatalog(private val activity: Activity) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                 val entry = getItem(position)
                 val selected = entry.key in saved
-                val row = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64); setPadding(0,dp(4),0,dp(4)) }
-                val icon = ImageView(activity).apply {
-                    setImageDrawable(runCatching { entry.resolved?.loadIcon(pm) }.getOrNull() ?: activity.getDrawable(android.R.drawable.sym_def_app_icon))
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                val row = (convertView as? LinearLayout) ?: LinearLayout(activity).apply {
+                    gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(64); setPadding(0,dp(4),0,dp(4))
+                    val icon = ImageView(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                    addView(icon, LinearLayout.LayoutParams(dp(40),dp(40)))
+                    val label = TextView(activity).apply {
+                        textSize = 15f; maxLines = 2; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10),0,dp(6),0)
+                    }
+                    addView(label, LinearLayout.LayoutParams(0,dp(54),1f))
+                    val pin = Button(activity).apply { isAllCaps = false; textSize = 13f; minWidth = dp(68) }
+                    addView(pin, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
+                    tag = RowViews(icon, label, pin)
                 }
-                row.addView(icon, LinearLayout.LayoutParams(dp(40),dp(40)))
-                val label = TextView(activity).apply {
+                val views = row.tag as RowViews
+                views.icon.setImageDrawable(runCatching { entry.resolved?.loadIcon(pm) }.getOrNull() ?: activity.getDrawable(android.R.drawable.sym_def_app_icon))
+                views.label.apply {
                     text = entry.label + if (entry.resolved == null) " · Unavailable" else ""
-                    textSize = 15f; maxLines = 2; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10),0,dp(6),0)
                     contentDescription = "Open ${entry.label} (${entry.component.packageName})"
                     isEnabled = entry.resolved != null; isClickable = isEnabled; isFocusable = isEnabled
                     setOnClickListener { if (entry.resolved != null) launch(entry) }
                 }
-                row.addView(label, LinearLayout.LayoutParams(0,dp(54),1f))
-                val pin = Button(activity).apply {
+                views.pin.apply {
                     text = if (selected) "Remove" else "Pin"
-                    isAllCaps = false; textSize = 13f; minWidth = dp(68)
                     contentDescription = "${if (selected) "Remove" else "Pin"} ${entry.label} (${entry.component.packageName})"
                     setOnClickListener {
                         if (!store.toggle(entry)) Toast.makeText(activity,"Unable to save shortcut (100 maximum)",Toast.LENGTH_SHORT).show()
                         update(search.text.toString(), true)
                     }
                 }
-                row.addView(pin, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
                 return row
             }
         }
-        list.adapter = adapter
+        list.adapter = adapter; resizeList(adapter.getCount())
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { adapter.update(s?.toString().orEmpty()) }
@@ -87,6 +97,8 @@ internal class InstalledAppCatalog(private val activity: Activity) {
         })
         dialog = AlertDialog.Builder(activity).setTitle("Installed apps").setView(container).setNeutralButton("Floating edge") { _, _ -> (activity as? MainActivity)?.showEdgeSettings() }.setNegativeButton("Done", null).create().also {
             it.setOnDismissListener { dialog = null }; it.show()
+            it.getButton(AlertDialog.BUTTON_NEUTRAL).apply { isAllCaps = false; contentDescription = "Floating edge" }
+            it.getButton(AlertDialog.BUTTON_NEGATIVE).isAllCaps = false
             it.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
     }

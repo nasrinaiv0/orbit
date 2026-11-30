@@ -26,7 +26,9 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.ListView
+import android.widget.BaseAdapter
+import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.abs
@@ -155,19 +157,38 @@ class EdgeLauncherService : Service() {
         header.addView(TextView(windowContext).apply { text = "Pinned apps"; textSize = 18f; setTextColor(Color.WHITE) },LinearLayout.LayoutParams(0,dp(48),1f))
         header.addView(Button(windowContext).apply { text = "Close"; isAllCaps = false; contentDescription = "Close floating edge"; setOnClickListener { closePanel() } })
         body.addView(header)
-        val rows = LinearLayout(windowContext).apply { orientation = LinearLayout.VERTICAL }
         val pins = store.pinnedEntries()
-        if (pins.isEmpty()) rows.addView(TextView(windowContext).apply { text = "Pin apps in Orbit first."; setTextColor(Color.WHITE); setPadding(0,dp(12),0,dp(12)) })
-        for (entry in pins) rows.addView(Button(windowContext).apply {
-            text = entry.label + if (entry.resolved == null) " · Unavailable" else ""; isAllCaps = false; textSize = 15f
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START; minimumHeight = dp(56); maxLines = 2
-            contentDescription = "Launch pinned ${entry.label} (${entry.component.packageName})"
-            isEnabled = entry.resolved != null
-            val icon = runCatching { entry.resolved?.loadIcon(packageManager) }.getOrNull()
-            icon?.setBounds(0,0,dp(32),dp(32)); setCompoundDrawablesRelative(icon,null,null,null); compoundDrawablePadding = dp(12)
-            setOnClickListener { if (eligible() && store.launch(entry, requirePinned = true)) closePanel() else { Toast.makeText(this@EdgeLauncherService,"App unavailable or launch blocked",Toast.LENGTH_SHORT).show(); closePanel() } }
-        },LinearLayout.LayoutParams(-1,-2))
-        body.addView(ScrollView(windowContext).apply { addView(rows) }, LinearLayout.LayoutParams(-1,minOf(dp(320),(bounds().second-dp(240)).coerceAtLeast(dp(80)),dp(56)*pins.size.coerceAtLeast(1))))
+        if (pins.isEmpty()) body.addView(TextView(windowContext).apply {
+            text = "Pin apps in Orbit first."; setTextColor(Color.WHITE); setPadding(0,dp(12),0,dp(12))
+        }) else {
+            val list = ListView(windowContext).apply {
+                dividerHeight = 0
+                adapter = object : BaseAdapter() {
+                    override fun getCount() = pins.size
+                    override fun getItem(position: Int) = pins[position]
+                    override fun getItemId(position: Int) = position.toLong()
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                        val entry = getItem(position)
+                        return ((convertView as? Button) ?: Button(windowContext).apply {
+                            isAllCaps = false; textSize = 15f; gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                            minimumHeight = dp(56); maxLines = 2; compoundDrawablePadding = dp(12)
+                            setPadding(dp(12),dp(6),dp(12),dp(6))
+                        }).apply {
+                            text = entry.label + if (entry.resolved == null) " · Unavailable" else ""
+                            contentDescription = "Launch pinned ${entry.label} (${entry.component.packageName})"
+                            isEnabled = entry.resolved != null
+                            val icon = runCatching { entry.resolved?.loadIcon(packageManager) }.getOrNull()
+                            icon?.setBounds(0,0,dp(32),dp(32)); setCompoundDrawablesRelative(icon,null,null,null)
+                            setOnClickListener {
+                                if (eligible() && store.launch(entry, requirePinned = true)) closePanel()
+                                else { Toast.makeText(this@EdgeLauncherService,"App unavailable or launch blocked",Toast.LENGTH_SHORT).show(); closePanel() }
+                            }
+                        }
+                    }
+                }
+            }
+            body.addView(list, LinearLayout.LayoutParams(-1,minOf(dp(320),(bounds().second-dp(240)).coerceAtLeast(dp(80)),dp(56)*pins.size)))
+        }
         body.addView(Button(windowContext).apply { text = "Stop floating edge"; isAllCaps = false; setOnClickListener { stopSelf() } })
         body.setOnTouchListener { _, event -> if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) { closePanel(); true } else false }
         try {

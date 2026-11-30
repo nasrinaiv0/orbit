@@ -8,6 +8,7 @@ ARTIFACTS = ROOT / 'artifacts/android'; ARTIFACTS.mkdir(parents=True, exist_ok=T
 def adb(*args): return subprocess.check_output(['adb', *args], timeout=60)
 import re
 import sys
+import json
 
 def capture_failure():
     # Diagnostic evidence is never treated as a passing screenshot.
@@ -70,7 +71,7 @@ def tap(predicate):
     time.sleep(1)
 
 def name(value):
-    return lambda attr: attr.get('text') == value or attr.get('content-desc') == value
+    return lambda attr: any(attr.get(key, '').strip().casefold() == value.casefold() for key in ('text', 'content-desc'))
 
 def open_catalog():
     tap(name('Installed apps'))
@@ -100,8 +101,20 @@ for _ in range(12):
 else:
     raise AssertionError('Native Settings was not the resumed app')
 # Explicit emulator-only permission setup. Never grant permission in production code.
+def window_block(title):
+    windows = adb('shell','dumpsys','window','windows').decode(errors='replace')
+    return next((b for b in re.split(r'\n  Window #',windows) if b.splitlines() and title in b.splitlines()[0]), '')
 def window_present(title):
-    return title in adb('shell','dumpsys','window','windows').decode(errors='replace')
+    return bool(window_block(title))
+def window_frame(title):
+    match = re.search(r'(?:mFrame|\bframe)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', window_block(title))
+    return tuple(map(int, match.groups())) if match else None
+def snapshot_metrics(stage):
+    # Raw platform counters from an emulator, not physical battery/power measurements.
+    for key, args in {'meminfo': ('shell','dumpsys','meminfo','com.orbit.launcher'),
+                      'gfxinfo': ('shell','dumpsys','gfxinfo','com.orbit.launcher','framestats'),
+                      'batterystats': ('shell','dumpsys','batterystats','com.orbit.launcher')}.items():
+        (ARTIFACTS / f'{stage}-{key}.txt').write_bytes(adb(*args))
 def wait_for(predicate, description):
     for _ in range(15):
         if predicate(): return
@@ -117,6 +130,7 @@ assert not window_present('OrbitEdgeHandle'), 'Overlay appeared without consent'
 # Return to the workspace before a second explicit enable. Grant only on test emulator.
 adb('shell','am','start','-W','-n','com.orbit.launcher/.MainActivity')
 adb('shell','appops','set','com.orbit.launcher','SYSTEM_ALERT_WINDOW','allow')
+snapshot_metrics('before-edge')
 adb('shell','pm','grant','com.orbit.launcher','android.permission.POST_NOTIFICATIONS')
 open_catalog()
 tap(name('Floating edge'))
@@ -125,17 +139,24 @@ wait_for(lambda: window_present('OrbitEdgeHandle'), 'User-enabled edge handle mi
 adb('shell','input','keyevent','KEYCODE_HOME')
 wait_for(lambda: window_present('OrbitEdgeHandle'), 'Edge handle not visible after Home')
 (ARTIFACTS/'edge-handle-over-home.png').write_bytes(adb('exec-out','screencap','-p'))
-# Non-focusable handle is not guaranteed to be exposed in the active accessibility tree.
-# Window-manager geometry is the source of coordinates; never fake the overlay.
-windows=adb('shell','dumpsys','window','windows').decode(errors='replace')
-block=next((b for b in re.split(r'\n  Window #',windows) if 'OrbitEdgeHandle' in b), '')
-frame=re.search(r'mFrame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block) or re.search(r'\bframe=\[(\d+),(\d+)\]\[(\d+),(\d+)\]',block)
-if frame:
-    x1,y1,x2,y2=map(int,frame.groups()); adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
-else:
-    # Default centered right-edge handle; emulator remains portrait and no drag occurred.
-    size=re.findall(r'(\d+)x(\d+)',adb('shell','wm','size').decode())[-1]
-    width,height=map(int,size); adb('shell','input','tap',str(width-20),str(height//2))
+# Use actual WindowManager bounds, not guessed coordinates. Verify drag changes the real handle position.
+wait_for(lambda: window_frame('OrbitEdgeHandle') is not None, 'Handle has no measurable frame')
+start_frame = window_frame('OrbitEdgeHandle')
+assert start_frame is not None
+x1,y1,x2,y2 = start_frame
+x,y = (x1+x2)//2,(y1+y2)//2
+started = time.perf_counter()
+adb('shell','input','swipe',str(x),str(y),str(x),str(y+64),'350')
+wait_for(lambda: (frame := window_frame('OrbitEdgeHandle')) is not None and abs(frame[1]-y1)>8, 'Native handle drag did not move')
+end_frame = window_frame('OrbitEdgeHandle')
+assert end_frame is not None
+(ARTIFACTS/'edge-gesture-metrics.json').write_text(json.dumps({'method':'ADB 350 ms real swipe; includes ADB and polling overhead, not frame latency','start_frame':start_frame,'end_frame':end_frame,'elapsed_ms':(time.perf_counter()-started)*1000},indent=2)+'\n')
+(ARTIFACTS/'edge-dragged-handle.png').write_bytes(adb('exec-out','screencap','-p'))
+snapshot_metrics('edge-active')
+time.sleep(10)
+snapshot_metrics('edge-idle-10s')
+x1,y1,x2,y2=end_frame
+adb('shell','input','tap',str((x1+x2)//2),str((y1+y2)//2))
 wait_for(lambda: window_present('OrbitEdgePanel'), 'Edge panel did not open')
 (ARTIFACTS/'edge-pinned-apps.png').write_bytes(adb('exec-out','screencap','-p'))
 tap(lambda a: a.get('content-desc','').startswith('Launch pinned ') and '(com.android.settings)' in a.get('content-desc',''))
