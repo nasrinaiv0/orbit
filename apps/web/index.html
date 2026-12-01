@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" data-accent="cobalt" data-surface="matte" data-motion="balanced">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'" />
+  <title>Orbit — Floating App Launcher</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Ambient Spatial Background -->
+  <div id="workspaceBg" class="workspace-bg" data-wallpaper="obsidian" aria-hidden="true"></div>
+
+  <!-- Top Spatial Bar -->
+  <header class="topbar" role="banner">
+    <div class="topbar-group">
+      <button id="brandBtn" class="brand-pill" title="Orbit Permissions & Device Settings" aria-label="Orbit Settings and Permissions" style="padding:6px 14px;">
+        <span style="font-weight:700;letter-spacing:-0.02em;">Orbit</span>
+        <span id="orbitStatusDot" style="width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block;" title="Orbit workspace"></span>
+      </button>
+      <button id="nativeQuickAppsBtn" class="icon-btn" hidden type="button" aria-label="Device apps" title="Device apps"><i data-lucide="smartphone" style="width:16px;height:16px;"></i></button>
+      <div class="divider-v" aria-hidden="true"></div>
+      <nav id="workspaceTabs" aria-label="Workspaces" style="display:flex;align-items:center;gap:2px;"></nav>
+      <button id="saveLayoutBtn" class="icon-btn" title="Save current window layout to active workspace" aria-label="Save Workspace Layout">
+        <i data-lucide="bookmark-plus" style="width:15px;height:15px;"></i>
+      </button>
+    </div>
+
+    <div class="topbar-group">
+      <button id="openSearchBtn" class="icon-btn" title="Universal Search (⌘K / Ctrl+K)" aria-label="Universal Search">
+        <i data-lucide="search" style="width:15px;height:15px;"></i>
+        <span class="hide-sm">Search</span>
+        <span class="kbd-hint">⌘K</span>
+      </button>
+      <button id="openLibraryBtn" class="icon-btn" title="Application Library (⌘L)" aria-label="Application Library">
+        <i data-lucide="layout-grid" style="width:15px;height:15px;"></i>
+        <span class="hide-sm">Library</span>
+      </button>
+      <button id="splitVerticalBtn" class="icon-btn" title="Portrait / Stacked View" aria-label="Switch to Portrait Stacked View">
+        <i data-lucide="rows-2" style="width:15px;height:15px;"></i>
+      </button>
+      <button id="splitHorizontalBtn" class="icon-btn" title="Side-by-Side View" aria-label="Switch to Side-by-Side View">
+        <i data-lucide="columns-2" style="width:15px;height:15px;"></i>
+      </button>
+      <button id="flipOrientationBtn" class="icon-btn" title="Switch Portrait ↔ Landscape (Alt+R)" aria-label="Switch Portrait and Landscape">
+        <i data-lucide="rotate-cw" style="width:15px;height:15px;"></i>
+      </button>
+      <button id="overviewBtn" class="icon-btn" title="Window Overview" aria-label="Window Overview">
+        <i data-lucide="layers" style="width:15px;height:15px;"></i>
+        <span id="activeWinCount" class="kbd-hint">0</span>
+      </button>
+      <div class="divider-v hide-sm" aria-hidden="true"></div>
+      <span id="clockPill" class="clock-pill" aria-live="off">--:--</span>
+      <button id="openPermissionsBtn" class="icon-btn" title="Device Settings & App Permissions" aria-label="Orbit Permissions and Device Settings">
+        <i data-lucide="shield" style="width:15px;height:15px;"></i>
+      </button>
+      <button id="openSettingsBtn" class="icon-btn" title="Personalization & Settings" aria-label="Personalization Settings">
+        <i data-lucide="sliders-horizontal" style="width:15px;height:15px;"></i>
+      </button>
+      <button id="exitLauncherBtn" class="icon-btn" title="Exit Orbit" aria-label="Exit Orbit" style="color:#f43f5e;">
+        <i data-lucide="power" style="width:15px;height:15px;"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Floating Window Stage -->
+  <main id="stage" class="stage" role="main" aria-label="Floating Window Workspace">
+    <div id="snapPreview" class="snap-preview" aria-hidden="true"></div>
+    <div id="alignGuideV" class="align-guide vertical" aria-hidden="true"></div>
+    <div id="alignGuideH" class="align-guide horizontal" aria-hidden="true"></div>
+
+    <div id="emptyHint" class="empty-stage-hint hidden">
+      <div class="empty-stage-card">
+
+        <h1>Your spatial workspace is clear</h1>
+        <p>Launch any app from the dock, drag windows to screen edges for magnetic split-screen, or press <strong>⌘K</strong> to search.</p>
+        <div class="quick-launch-row">
+          <button id="quickDemoLayoutBtn" class="pill-action primary">
+            <i data-lucide="sparkles" style="width:14px;height:14px;"></i>
+            <span>Open Focus Split</span>
+          </button>
+          <button id="quickOpenLibBtn" class="pill-action">
+            <i data-lucide="layout-grid" style="width:14px;height:14px;"></i>
+            <span>Browse Library</span>
+          </button>
+          <button id="quickAddAppBtn" class="pill-action">
+            <i data-lucide="plus" style="width:14px;height:14px;"></i>
+            <span>Add App / URL</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Customizable Application Dock (5 positions) -->
+  <aside id="dockShell" class="dock-shell" data-position="bottom" aria-label="Application Dock">
+    <button id="edgeHandle" class="edge-handle" title="Toggle Edge Launcher" aria-label="Toggle Edge Launcher">
+      <i data-lucide="chevron-left" style="width:13px;height:13px;"></i>
+    </button>
+    <div id="dockBar" class="dock-bar" role="toolbar" aria-label="Pinned and Running Applications"></div>
+    <button id="bubbleTrigger" class="bubble-trigger" title="Toggle Floating Launcher" aria-label="Toggle Floating Launcher">
+<i data-lucide="layout-grid" style="width:20px;height:20px;"></i>
+    </button>
+  </aside>
+
+  <!-- Persistent Floating Right-Side Edge Launcher (Works Over Any Active App) -->
+  <button id="rightEdgeHandle" class="right-edge-handle" title="Open Floating Side App Launcher (Alt+Space)" aria-label="Open Floating Side App Menu" aria-expanded="false">
+    <span class="right-edge-pill"></span>
+    <i data-lucide="chevron-left" style="width:13px;height:13px;"></i>
+  </button>
+
+  <aside id="rightSideMenu" class="right-side-menu" role="complementary" aria-label="Floating Side App Menu">
+    <div class="rsm-header">
+      <div class="rsm-top-row">
+        <div class="rsm-title">
+          <i data-lucide="panel-right-open" style="width:15px;height:15px;color:var(--accent);"></i>
+          <span>All Applications</span>
+          <span id="rsmAppCount" class="kbd-hint">0</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button id="rsmMultiModeBtn" class="rsm-chip" title="Select multiple apps to launch together">Multi</button>
+          <button id="closeRightSideMenuBtn" class="win-ctrl-btn" aria-label="Close Side Menu">
+            <i data-lucide="x" style="width:15px;height:15px;"></i>
+          </button>
+        </div>
+      </div>
+      <input id="rsmSearchInput" class="text-input" type="text" placeholder="Filter your apps…" style="padding:7px 10px;font-size:12.5px;" autocomplete="off" />
+      <div class="rsm-filter-row" role="tablist" aria-label="Filter applications">
+        <button class="rsm-chip active" data-rsm-filter="all" role="tab">All Apps</button>
+        <button class="rsm-chip" data-rsm-filter="favorites" role="tab">Favorites</button>
+        <button class="rsm-chip" data-rsm-filter="external" role="tab">Web &amp; Native</button>
+        <button class="rsm-chip" data-rsm-filter="builtin" role="tab">Built-in</button>
+      </div>
+    </div>
+    <div id="rsmAppList" class="rsm-list" role="list"></div>
+    <div id="rsmMultiBar" class="rsm-multi-bar">
+      <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;">
+        <span id="rsmMultiCount">0 selected</span>
+        <button id="rsmClearMultiBtn" type="button" style="background:none;border:none;color:var(--text-secondary);font-size:11px;cursor:pointer;">Clear</button>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button id="launchMultiVerticalBtn" type="button" class="pill-action primary" style="flex:1;justify-content:center;padding:7px;" title="Launch Stacked Up & Down" aria-label="Launch Stacked Up and Down">
+          <i data-lucide="rows-2" style="width:15px;height:15px;"></i>
+        </button>
+        <button id="launchMultiHorizBtn" type="button" class="pill-action" style="flex:1;justify-content:center;padding:7px;" title="Launch Side by Side" aria-label="Launch Side by Side">
+          <i data-lucide="columns-2" style="width:15px;height:15px;"></i>
+        </button>
+        <button id="launchMultiGridBtn" type="button" class="pill-action" style="flex:1;justify-content:center;padding:7px;" title="Launch in Grid" aria-label="Launch in Grid">
+          <i data-lucide="layout-grid" style="width:15px;height:15px;"></i>
+        </button>
+      </div>
+    </div>
+    <div class="rsm-footer" style="flex-wrap:wrap;gap:6px;">
+      <button id="nativeSideAppsBtn" class="pill-action primary" hidden type="button">Device apps</button>
+      <button id="rsmSyncDeviceBtn" class="pill-action" style="padding:5px 10px;font-size:11.5px;" title="Add curated web shortcuts">
+        <i data-lucide="smartphone" style="width:13px;height:13px;"></i>
+        <span>Web shortcuts</span>
+      </button>
+      <div style="display:flex;gap:6px;">
+        <button id="rsmAddAppBtn" class="pill-action primary" style="padding:5px 10px;font-size:11.5px;">
+          <i data-lucide="plus" style="width:13px;height:13px;"></i>
+          <span>Add</span>
+        </button>
+        <button id="rsmExitBtn" class="pill-action" style="padding:5px 9px;font-size:11.5px;color:#f43f5e;border-color:rgba(244,63,94,0.3);" title="Exit Orbit">
+          <i data-lucide="power" style="width:13px;height:13px;"></i>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Universal Search Overlay -->
+  <div id="searchOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Universal Search">
+    <div class="modal-panel search-panel">
+      <div class="search-input-wrap">
+        <i data-lucide="search" style="width:18px;height:18px;color:var(--text-muted);"></i>
+        <input id="searchInput" class="search-input" type="text" placeholder="Search apps, folders, windows, or commands…" autocomplete="off" />
+        <span class="kbd-hint">ESC</span>
+      </div>
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Application Library Overlay -->
+  <div id="libraryOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Application Library">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <i data-lucide="layout-grid" style="width:18px;height:18px;color:var(--accent);"></i>
+          <h2 class="modal-title">Application Library</h2>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button id="libAddAppBtn" class="pill-action primary" style="padding:6px 12px;">
+            <i data-lucide="plus" style="width:14px;height:14px;"></i>
+            <span>Add App</span>
+          </button>
+          <button id="closeLibraryBtn" class="win-ctrl-btn" aria-label="Close Library">
+            <i data-lucide="x" style="width:16px;height:16px;"></i>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="lib-toolbar">
+          <div class="lib-tabs" role="tablist">
+            <button class="lib-tab active" data-lib-filter="all" role="tab">All</button>
+            <button class="lib-tab" data-lib-filter="favorites" role="tab">Favorites</button>
+            <button class="lib-tab" data-lib-filter="recent" role="tab">Recent</button>
+            <button class="lib-tab" data-lib-filter="folders" role="tab">Folders</button>
+          </div>
+          <input id="libSearchInput" class="text-input" style="max-width:220px;padding:6px 12px;" type="text" placeholder="Filter apps…" />
+        </div>
+        <p style="font-size:11.5px;color:var(--text-muted);margin-bottom:14px;">
+          Tip: Drag any app onto another to create a folder, right-click for actions, or click to launch in a floating panel.
+        </p>
+        <div id="libraryGrid" class="app-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Folder View Modal -->
+  <div id="folderOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Folder Contents">
+    <div class="modal-panel" style="max-width:460px;">
+      <div class="modal-header">
+        <input id="folderNameInput" class="search-input" style="font-size:15px;font-weight:600;" type="text" aria-label="Folder name" />
+        <div style="display:flex;gap:6px;">
+          <button id="ungroupFolderBtn" class="pill-action" style="padding:5px 10px;font-size:11.5px;">Ungroup</button>
+          <button id="closeFolderBtn" class="win-ctrl-btn" aria-label="Close Folder"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="folderGrid" class="app-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add / Edit App Modal -->
+  <div id="addAppOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Add Application">
+    <div class="modal-panel" style="max-width:500px;">
+      <div class="modal-header">
+        <h2 id="addAppModalTitle" class="modal-title">Add Application or Shortcut</h2>
+        <button id="closeAddAppBtn" class="win-ctrl-btn" aria-label="Close Modal"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+      </div>
+      <div class="modal-body">
+        <form id="addAppForm" class="form-grid">
+          <div>
+            <label class="field-label" for="appNameInput">Application Name</label>
+            <input id="appNameInput" class="text-input" type="text" required placeholder="e.g., Wikipedia, Linear, Notion" />
+          </div>
+          <div>
+            <label class="field-label" for="appTypeSelect">Launch Type</label>
+            <select id="appTypeSelect" class="select-input">
+              <option value="web">Website / Embeddable Web App (HTTPS)</option>
+              <option value="pwa">Progressive Web App (PWA)</option>
+              <option value="deeplink">Universal Link / Deep Link</option>
+              <option value="shortcut">Custom Shortcut / Built-in Tool</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="appUrlInput">Target URL or Deep Link</label>
+            <input id="appUrlInput" class="text-input" type="text" placeholder="https://en.m.wikipedia.org" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label class="field-label" for="appIconSelect">Icon</label>
+              <select id="appIconSelect" class="select-input">
+                <option value="globe">Globe</option>
+                <option value="compass">Compass</option>
+                <option value="terminal">Terminal</option>
+                <option value="book-open">Book / Docs</option>
+                <option value="music">Music</option>
+                <option value="message-square">Messages</option>
+                <option value="calendar">Calendar</option>
+                <option value="code-2">Code</option>
+                <option value="zap">Shortcut</option>
+                <option value="palette">Design</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="appColorSelect">Tile Accent</label>
+              <select id="appColorSelect" class="select-input">
+                <option value="#2563eb">Cobalt</option>
+                <option value="#0f766e">Teal</option>
+                <option value="#7c3aed">Violet</option>
+                <option value="#d97706">Amber</option>
+                <option value="#e11d48">Rose</option>
+                <option value="#334155">Slate</option>
+              </select>
+            </div>
+          </div>
+          <div id="capabilityPreview" class="cap-preview-box">
+            <strong>Capability Engine:</strong> Enter a valid <code>https://</code> URL or approved deep link scheme to preview launch mode and sandbox policy.
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+            <button type="button" id="cancelAddAppBtn" class="pill-action">Cancel</button>
+            <button type="submit" class="pill-action primary">Save to Library</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Personalization Settings Drawer -->
+  <aside id="settingsDrawer" class="settings-drawer" role="dialog" aria-label="Personalization Settings">
+    <div class="modal-header">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <i data-lucide="sliders-horizontal" style="width:16px;height:16px;color:var(--accent);"></i>
+        <h2 class="modal-title">Personalize Orbit</h2>
+      </div>
+      <button id="closeSettingsBtn" class="win-ctrl-btn" aria-label="Close Settings"><i data-lucide="x" style="width:16px;height:16px;"></i></button>
+    </div>
+    <div class="modal-body" style="padding:0 20px 24px;">
+      <div class="setting-section">
+        <div class="setting-label"><span>Launcher Position</span></div>
+        <div class="segmented" data-setting="dockPosition">
+          <button class="seg-btn" data-val="bottom">Bottom</button>
+          <button class="seg-btn" data-val="left">Left</button>
+          <button class="seg-btn" data-val="right">Right</button>
+          <button class="seg-btn" data-val="bubble">Bubble</button>
+          <button class="seg-btn" data-val="edge">Edge</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Appearance Theme</span></div>
+        <div class="segmented" data-setting="theme">
+          <button class="seg-btn" data-val="dark">Dark</button>
+          <button class="seg-btn" data-val="light">Light</button>
+          <button class="seg-btn" data-val="system">System</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Accent Color</span></div>
+        <div class="swatch-row" data-setting="accent">
+          <button class="swatch" data-val="cobalt"  style="background:#3b82f6;" aria-label="Cobalt Accent"></button>
+          <button class="swatch" data-val="silver"  style="background:#a1a1aa;" aria-label="Monochrome Silver Accent"></button>
+          <button class="swatch" data-val="emerald" style="background:#10b981;" aria-label="Emerald Accent"></button>
+          <button class="swatch" data-val="violet"  style="background:#8b5cf6;" aria-label="Violet Accent"></button>
+          <button class="swatch" data-val="amber"   style="background:#f59e0b;" aria-label="Amber Accent"></button>
+          <button class="swatch" data-val="rose"    style="background:#f43f5e;" aria-label="Rose Accent"></button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Workspace Background</span></div>
+        <div class="segmented" data-setting="wallpaper">
+          <button class="seg-btn" data-val="obsidian">Obsidian</button>
+          <button class="seg-btn" data-val="mist">Mist</button>
+          <button class="seg-btn" data-val="carbon">Dot Grid</button>
+          <button class="seg-btn" data-val="aurora">Aurora</button>
+          <button class="seg-btn" data-val="minimal">Pure</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Window Surface</span></div>
+        <div class="segmented" data-setting="surface">
+          <button class="seg-btn" data-val="matte">Matte Glass</button>
+          <button class="seg-btn" data-val="translucent">Ultra Glass</button>
+          <button class="seg-btn" data-val="solid">Solid</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Dock &amp; Grid Density</span></div>
+        <div class="segmented" data-setting="dockSize" style="margin-bottom:8px;">
+          <button class="seg-btn" data-val="compact">Compact</button>
+          <button class="seg-btn" data-val="standard">Standard</button>
+          <button class="seg-btn" data-val="large">Large</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Motion &amp; Accessibility</span></div>
+        <div class="segmented" data-setting="motion">
+          <button class="seg-btn" data-val="snappy">Snappy</button>
+          <button class="seg-btn" data-val="balanced">Balanced</button>
+          <button class="seg-btn" data-val="relaxed">Relaxed</button>
+          <button class="seg-btn" data-val="reduced">Reduced</button>
+        </div>
+      </div>
+
+      <div class="setting-section">
+        <div class="setting-label"><span>Default Window Open Mode</span></div>
+        <div class="segmented" data-setting="openBehavior">
+          <button class="seg-btn" data-val="cascade">Cascade</button>
+          <button class="seg-btn" data-val="center">Centered</button>
+          <button class="seg-btn" data-val="split">Smart Split</button>
+        </div>
+      </div>
+
+      <div class="setting-section" style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:12px;color:var(--text-secondary);">Reset local workspace &amp; preferences</span>
+        <button id="resetAllBtn" class="pill-action" style="color:#f43f5e;border-color:rgba(244,63,94,0.3);">Reset</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Window Overview Overlay -->
+  <div id="overviewOverlay" class="overview-overlay" role="dialog" aria-modal="true" aria-label="Active Windows Overview">
+    <div style="max-width:1100px;width:100%;margin:0 auto 20px;display:flex;align-items:center;justify-content:space-between;">
+      <div>
+        <h2 style="font-size:18px;font-weight:600;">Active Windows</h2>
+        <p style="font-size:12.5px;color:var(--text-secondary);">Click any window to focus or restore; press Esc to exit.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button id="tileAllBtn" class="pill-action">Auto-Tile Split</button>
+        <button id="closeAllWinsBtn" class="pill-action" style="color:#f43f5e;">Close All</button>
+        <button id="closeOverviewBtn" class="pill-action primary">Done</button>
+      </div>
+    </div>
+    <div id="overviewGrid" class="overview-grid"></div>
+  </div>
+
+  <!-- Floating Window Aspect Ratio Menu -->
+  <div id="ratioMenu" class="ratio-menu" role="menu" aria-label="Window Aspect Ratio Presets"></div>
+
+  <!-- Suggested web shortcuts modal -->
+  <div id="deviceAppsOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Add web shortcuts">
+    <div class="modal-panel" style="max-width:540px;">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <i data-lucide="smartphone" style="width:17px;height:17px;color:var(--accent);"></i>
+          <h2 class="modal-title">Add web shortcuts</h2>
+        </div>
+        <button id="closeDeviceAppsBtn" class="win-ctrl-btn" aria-label="Close web shortcuts">
+          <i data-lucide="x" style="width:16px;height:16px;"></i>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:12px;color:var(--text-secondary);line-height:1.5;">
+          Add website shortcuts or import a JSON list of names and URLs. Installed applications are available separately through the native Orbit host.
+        </p>
+        <button id="nativeAppsBtn" class="pill-action primary native-apps-btn" hidden type="button">Device apps</button>
+        <div id="deviceAppsPicker" class="device-app-grid"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+          <label class="pill-action" style="cursor:pointer;font-size:11.5px;">
+            <i data-lucide="upload" style="width:13px;height:13px;"></i>
+            <span>Import JSON</span>
+            <input id="importDeviceJsonInput" type="file" accept=".json" style="display:none;" />
+          </label>
+          <div style="display:flex;gap:8px;">
+            <button id="selectAllDeviceAppsBtn" type="button" class="pill-action" style="font-size:11.5px;">Select All</button>
+            <button id="confirmDeviceAppsBtn" type="button" class="pill-action primary" style="font-size:12px;">Add Selected to Launcher</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Orbit Permissions & Device Settings Override Modal -->
+  <div id="permissionsOverlay" class="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Orbit Device Settings and Permissions">
+    <div class="modal-panel" style="max-width:520px;">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <i data-lucide="shield-check" style="width:18px;height:18px;color:var(--accent);"></i>
+          <h2 class="modal-title">Orbit · Device Settings &amp; Permissions</h2>
+        </div>
+        <button id="closePermissionsBtn" class="win-ctrl-btn" aria-label="Close Permissions">
+          <i data-lucide="x" style="width:16px;height:16px;"></i>
+        </button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
+          Manage Orbit’s web workspace. This browser cannot draw over other native apps or discover installed apps.
+        </p>
+
+        <div id="permOverlayCard" class="perm-card">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <strong style="font-size:13px;">In-browser floating side menu</strong>
+            <span style="font-size:11.5px;color:var(--text-secondary);line-height:1.4;">
+              Show the floating side menu inside this browser workspace.
+            </span>
+          </div>
+          <button id="toggleOverlayPermBtn" type="button" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle in-browser side menu"></button>
+        </div>
+
+        <div id="permAppsCard" class="perm-card">
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <strong style="font-size:13px;">Saved shortcut catalog</strong>
+            <span style="font-size:11.5px;color:var(--text-secondary);line-height:1.4;">
+              Show saved web shortcuts and the optional curated catalog.
+            </span>
+          </div>
+          <button id="toggleAppsPermBtn" type="button" class="switch-btn" role="switch" aria-checked="false" aria-label="Toggle Saved shortcut catalog"></button>
+        </div>
+
+        <div id="permStatusBanner" class="cap-preview-box">
+          <strong>Status:</strong> These controls only change this workspace.
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button id="grantAllPermsBtn" type="button" class="pill-action primary">Enable workspace controls</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Exit Orbit Screen -->
+  <div id="exitScreen" class="exit-screen" role="dialog" aria-modal="true" aria-label="Orbit Exited">
+    <div class="empty-stage-card">
+
+      <h1>Orbit Exited</h1>
+      <p>All floating panels, active timers, and the right-side overlay menu have been stopped. Your apps and workspace layouts remain safely saved.</p>
+      <button id="relaunchVelaBtn" class="pill-action primary" style="margin-top:4px;">
+        <i data-lucide="rotate-ccw" style="width:14px;height:14px;"></i>
+        <span>Relaunch Orbit</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Contextual Menu -->
+  <div id="contextMenu" class="context-menu" role="menu"></div>
+
+  <!-- Toast Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

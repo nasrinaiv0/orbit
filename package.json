@@ -1,0 +1,18 @@
+{
+  "name": "orbit-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "python3 scripts/validate.py",
+    "build": "python3 scripts/build.py",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "python3 -m http.server 4173 --directory dist"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  }
+}
